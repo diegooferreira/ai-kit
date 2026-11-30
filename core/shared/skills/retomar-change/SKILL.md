@@ -25,7 +25,7 @@ Apresente o resumo detectado em até 6 linhas e faça **uma única pergunta estr
 1. **Change alvo:** (auto-preenchida se houver só 1 pasta ativa em `openspec/changes/`).
 2. **Etapa atual:** (lida do `handoff.md`: `01-Explorar` | `02-Propor` | `03-Revisar` | `04-Aplicar` | `05-Homologar` | `06-Concluir`).
 3. **Modo de retomada:**
-   - `(A)` **Continuar aqui agora** (esta sessão assume a execução imediatamente — mesma IA pós-reset ou outra IA em fallback).
+   - `(A)` **Continuar aqui agora** (somente se esta sessão for a IA dona da etapa, conforme `next.ia` do `handoff.md`; caso contrário use `(B)`).
    - `(B)` **Gerar prompt compacto de passagem** (montar o bloco de retomada para colar em outra IA/ferramenta).
 4. **Parâmetros específicos da Etapa detectada** (pergunte SOMENTE os da linha aplicável):
 
@@ -39,10 +39,7 @@ Apresente o resumo detectado em até 6 linhas e faça **uma única pergunta estr
 | **06 — Concluir** | Passos restantes (`telemetry`, `sanity_build`, sync docs, `archive`, commit/push, próxima fatia). |
 
 ## Passo 2 — Execução Cirúrgica
-- **Reconciliação da Etapa 04 (queda no meio do bloco):**
-  1. Leia `tasks.md`, `design.md` e `git diff --stat`.
-  2. Verifique via `grep`/LSP o que existe de fato no código e rode testes pontuais do que foi alterado.
-  3. Acerte `tasks.md`: `[x]` só para o que está implementado e com teste verde; tarefa pela metade volta para `[ ]`.
-  4. Relate em poucas linhas (Concluído / Pendente / Quebrado) e devolva ao `/aplicar-change <change>`.
+- **Reconciliação da Etapa 04 (queda no meio do bloco):** o coordenador não lê design nem código. Lance o subagente `implementar-bloco` em **modo reconciliar**, passando a change e o `git diff --stat`; ele lê `tasks.md`, `design.md` e o código, verifica via `grep`/LSP o que existe de fato, roda testes pontuais e acerta `tasks.md` (`[x]` só para o implementado com teste verde; tarefa pela metade volta para `[ ]`). Relate o retorno dele (Concluído / Pendente / Quebrado) e devolva ao `/aplicar-change <change>`.
 - Nos demais casos, carregue **somente** os arquivos listados no `handoff.md` e execute a próxima unidade pendente.
-- Ao encerrar, atualize obrigatoriamente `openspec/changes/<change>/handoff.md` (< 40 linhas).
+- Em execução headless (worker), use os valores do `handoff.md` sem perguntar.
+- Ao encerrar, atualize obrigatoriamente `openspec/changes/<change>/handoff.md` conforme `templates/handoff.md`.

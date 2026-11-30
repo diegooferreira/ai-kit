@@ -35,7 +35,7 @@ Para cada bloco pendente, em ordem:
    - `BLOQUEADO`: pare, mostre a dúvida/impedimento ao usuário e aguarde. Com a resposta, relance o bloco (consome o retry).
    - Confira via `grep` se todos os itens do bloco viraram `[x]`. Se sobrou `[ ]`, relance uma vez avisando; se persistir, pare e relate.
    - Rode `ai-kit telemetry --target .`: se `Test_integrity` acusar alerta (`skip`, supressão ou queda de assertions), relance o bloco exigindo correção imediata (consome o retry). Use a união de `Suites_tocadas` + `Suites_hint` (mapeadas em `commands.suites`) ao chamar `rodar-testes`.
-   - `PASSOU` (ou `SEM SUÍTE` aceito): atualize `handoff.md` (< 40 linhas) com bloco concluído e próximo passo; informe 1 linha ao usuário (`Bloco N concluído: <resumo> | testes: <resumo literal>`) e siga para o próximo bloco.
+   - `PASSOU` (ou `SEM SUÍTE` aceito): atualize `handoff.md` conforme `templates/handoff.md` (bloco concluído em Histórico, `status: EM_ANDAMENTO`); informe 1 linha ao usuário (`Bloco N concluído: <resumo> | testes: <resumo literal>`) e siga para o próximo bloco.
    - `FALHOU`: relance `implementar-bloco` 1 vez com o relatório literal da falha e rode `rodar-testes` de novo. Se falhar novamente (ou se for falha de ambiente), pare e relate.
 
 ## Verificação Final (grupo `## Verificação` do `tasks.md`)
@@ -50,8 +50,8 @@ Execute somente após todos os blocos de implementação concluírem:
 4. **V.4 Telemetria, `entrega.md` e `handoff.md`:**
    - Execute `ai-kit telemetry --target .` como último comando antes de redigir `entrega.md`. Se `Test_integrity` falhar, marque a entrega como bloqueada.
    - Marque V.1–V.4 como `[x]` no `tasks.md` somente após cada item concluído.
-   - Escreva `openspec/changes/<change>/entrega.md` no formato de `engenharia-core.md` (incluindo `Diff_Hash` e `Telemetria`), **apenas com evidências reais**.
-   - Atualize `handoff.md` (< 40 linhas) com `Diff_Hash`, status `PRONTA_PARA_HOMOLOGACAO` (ou `BLOQUEADA`) e próximo comando: `homologar-change`.
+   - Escreva `openspec/changes/<change>/entrega.md` no formato de `.claude/skills/aplicar-change/entrega-template.md` (incluindo `Diff_Hash` e `Telemetria`), **apenas com evidências reais**.
+   - Atualize `handoff.md` conforme `templates/handoff.md`: `diff_hash`, `status: PRONTO`, `gate: none`, `next: { stage: 05-homologar, ia: agy, skill: homologar-change }` (ou `status: BLOQUEADA`, `gate: human`).
 
 ## Modo Manual
-Se o usuário pedir explicitamente só o próximo bloco (`/aplicar-change <change> bloco`), execute apenas o primeiro bloco pendente (incluindo `rodar-testes`, `telemetry` e atualização do `handoff.md`) e pare sem executar a `Verificação`.
+Se o usuário pedir explicitamente só o próximo bloco (`/aplicar-change <change> bloco`), execute apenas o primeiro bloco pendente (incluindo `rodar-testes`, `telemetry` e atualização do `handoff.md` conforme `templates/handoff.md`) e pare sem executar a `Verificação`.

@@ -12,7 +12,7 @@ paths:
 
 Todo código novo ou alterado nasce com teste automatizado.
 
-- **Integridade inviolável:** é **estritamente proibido** silenciar (`.skip`, `only`, `[Fact(Skip=`), apagar ou enfraquecer assertions de testes existentes para forçar build verde. Se um teste quebrar por mudança legítima de regra, pause e escale como `BLOQUEADO`.
+- **Integridade inviolável:** nunca pule, apague ou enfraqueça testes para forçar build verde; teste quebrado por mudança legítima de regra → `BLOQUEADO`.
 - **Cobertura mínima (piso, não meta):** **100%** em UseCases, Services e Validators; **80%** no restante (salvo limiar diferente definido pelo projeto). Teste que passa com comportamento quebrado não conta.
 - **Princípios FIRST:** Rápido (mocks/stubs no unitário), Independente (passa em qualquer ordem), Repetível (relógio/aleatoriedade controlados, zero `Thread.Sleep`/`Task.Delay`/`waitForTimeout`), Autovalidável (verifica retorno e efeito).
 - **Estrutura:** AAA separado por linha em branco; 1 conceito por teste; nome descrevendo comportamento e condição (ex.: `Should_RejectBooking_When_SlotIsTaken`).

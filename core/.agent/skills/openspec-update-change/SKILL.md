@@ -14,4 +14,4 @@ fallback_cota: T3_OPERADOR
 2. Carregue apenas os artefatos da change afetados pela alteração solicitada pelo usuário.
 3. Aplique a atualização mantendo consistência cruzada entre `proposal.md` (incluindo frontmatter `risk`/`sensitive_paths`), `design.md`, `specs/` e `tasks.md` (**nunca apague tarefas `[x]` já concluídas**).
 4. Rode `openspec validate <change> --strict` para confirmar integridade estrutural.
-5. Registre o resumo da alteração no `handoff.md` (< 40 linhas) e informe se a change já pode ser aprovada ou retomada via `/aplicar-change`.
+5. Atualize `handoff.md` conforme `templates/handoff.md`: resumo da alteração em Histórico, `stage: 03-revisar`, `next: { stage: 03-revisar, ia: agy, skill: revisar-proposta }`, `gate: none`, `status: PRONTO`.

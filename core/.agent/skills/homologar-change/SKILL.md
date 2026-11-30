@@ -59,13 +59,13 @@ Diagnóstico (se falhou): <erro de sintaxe no roteiro | bug do sistema | falha d
 - **Todos os cenários automatizados passaram:**
   1. Marque `[VALIDADO PELA IA - OK]` + 1 linha de evidência em cada cenário automatizado no `roteiro-teste.md`.
   2. **Teardown automático (sem perguntar):** encerre todos os processos iniciados, execute `## Limpeza` (exceto se um cenário humano pendente depender do ambiente de pé — avise o usuário) e **apague integralmente `<paths.qa_sandbox>/<change>/`**.
-  3. Atualize `handoff.md` (< 40 linhas) incluindo o `Diff_Hash` validado:
-     - Sem pendências humanas → status `HOMOLOGADO`, próximo passo: revisão humana de `git diff` + `concluir-change`.
-     - Com `HUMANO-UI`/`HUMANO-EXTERNO` → status `AGUARDANDO_HUMANO`, listando apenas o checklist humano pendente.
+  3. Atualize `handoff.md` conforme `templates/handoff.md`, incluindo o `diff_hash` validado:
+     - Sem pendências humanas → `status: HOMOLOGADO`, `gate: human`, `next: { stage: 06-concluir, ia: agy, skill: concluir-change }`.
+     - Com `HUMANO-UI`/`HUMANO-EXTERNO` → `status: AGUARDANDO_HUMANO`, `gate: human`, listando apenas o checklist humano pendente em "Entrada para a próxima etapa".
 - **Falha por bug na implementação:**
   1. **Encerre processos abertos, mas PRESERVE `<paths.qa_sandbox>/<change>/`** (logs e artefatos para diagnóstico) e informe o caminho exato no relato.
   2. Em `tasks.md`, adicione `## N. Correção de homologação` imediatamente antes de `## Verificação`, com itens `- [ ]` contendo cenário, comando, esperado e erro obtido, e desmarque `[ ]` o grupo `## Verificação`.
-  3. Atualize `entrega.md` para `Status: bloqueada: falha na homologação (ver tasks.md)` e `handoff.md` para `BLOQUEADA`.
+  3. Atualize `entrega.md` para `Status: bloqueada: falha na homologação (ver tasks.md)` e `handoff.md` para `status: EM_ANDAMENTO`, `gate: none`, `next: { stage: 04-aplicar, ia: claude, skill: aplicar-change }`.
   4. Informe o comando de devolução: `/aplicar-change <change>`.
 
 ## Relato Final

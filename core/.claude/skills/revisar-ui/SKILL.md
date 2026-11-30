@@ -1,6 +1,7 @@
 ---
 name: revisar-ui
-description: Revisa telas e componentes React/Tailwind contra as regras do stack pack react-tailwind.md (tokens, redação pt-BR, camadas, estados, responsividade e A11y).
+description: Revisa telas e componentes React/Tailwind contra as regras do stack pack react-tailwind.md (tokens, redação pt-BR, camadas, estados, responsividade e A11y). Use quando a change tocar telas ou componentes React/Tailwind. Não use quando o diff não tiver UI ou for código de backend.
+disable-model-invocation: true
 managed-by: ai-kit
 tier_ideal: T2_CONSTRUTOR
 esforco_ideal: medium

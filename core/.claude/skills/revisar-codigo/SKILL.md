@@ -1,6 +1,7 @@
 ---
 name: revisar-codigo
-description: Revisa código recém-escrito contra design.md, memória técnica e rules de arquitetura, código, design, narrativa, exceções e testes. Corrige desvios mecânicos objetivos e relata dúvidas de design em Para decidir.
+description: Revisa código recém-escrito contra design.md, memória técnica e rules do projeto, corrigindo desvios mecânicos e relatando dúvidas de design em Para decidir. Use quando concluir um bloco ou a verificação V.2 de uma change. Não use quando for revisar proposta/design (use revisar-proposta) ou UI React (use revisar-ui).
+disable-model-invocation: true
 managed-by: ai-kit
 tier_ideal: T2_CONSTRUTOR
 esforco_ideal: medium
