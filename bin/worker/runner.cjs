@@ -565,9 +565,12 @@ function buildAgyArgs(prompt, stage, defaults, project) {
   const effortMap = {
     explore: defaults.agyExploreEffort || "high",
     propose: defaults.agyProposeEffort || "high",
-    homologar: defaults.agyQaEffort || "medium"
+    review: defaults.agyProposeEffort || "high",
+    homologar: defaults.agyQaEffort || "medium",
+    close: defaults.agyCloseEffort || "low"
   };
-  const mode = stage === "homologar"
+  // Homologar e concluir executam comandos (cenários, `ai-kit close`)
+  const mode = stage === "homologar" || stage === "close"
     ? (defaults.agyQaMode || "auto")
     : (defaults.agySpecMode || "accept-edits");
   const timeoutSec = Math.max(60, (Number(defaults.stageTimeoutMin) || 25) * 60);

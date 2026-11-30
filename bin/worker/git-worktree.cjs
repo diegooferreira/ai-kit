@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
@@ -40,12 +41,9 @@ function normalizeSlug(raw) {
     .replace(/^-|-$/g, "");
 }
 
+// Sem prefixo de data (o archive do OpenSpec já data a pasta); slug com data vindo do usuário é mantido.
 function buildChangeName(slugInput) {
-  const clean = normalizeSlug(slugInput);
-  if (/^\d{4}-\d{2}-\d{2}-/.test(clean)) return clean;
-  const d = new Date();
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${clean}`;
+  return normalizeSlug(slugInput);
 }
 
 function listDirtyFiles(cwd) {
@@ -132,6 +130,34 @@ function auditBoundary(worktreePath, stage) {
     return { ok: violations.length === 0, violations, dirty };
   }
   return { ok: true, violations: [], dirty };
+}
+
+// A-23: sha1 dos arquivos modificados/novos, para detectar o que a homologação alterou.
+function snapshotWorkingFiles(cwd) {
+  const out = runGit(["ls-files", "-m", "-o", "--exclude-standard"], cwd, true) || "";
+  const files = {};
+  for (const rel of out.split(/\r?\n/).filter(Boolean)) {
+    const norm = rel.replace(/\\/g, "/");
+    try {
+      files[norm] = crypto.createHash("sha1").update(fs.readFileSync(path.join(cwd, rel))).digest("hex");
+    } catch (_) {
+      files[norm] = "(removido)";
+    }
+  }
+  return { head: runGit(["rev-parse", "HEAD"], cwd, true) || "-", files };
+}
+
+function auditHomologarSnapshot(before, after, changeName) {
+  const escaped = String(changeName || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const allowed = new RegExp(`^openspec/changes/${escaped}/(roteiro-teste|handoff|entrega|tasks)\\.md$`);
+  const keys = new Set([...Object.keys(before.files), ...Object.keys(after.files)]);
+  const violations = [...keys].filter((f) => {
+    if (before.files[f] === after.files[f]) return false;
+    return !f.startsWith(".tmp/") && !allowed.test(f);
+  });
+  // Commit durante a homologação esconderia alterações do snapshot.
+  if (before.head !== after.head) violations.push(`HEAD mudou (${before.head.slice(0, 8)} → ${after.head.slice(0, 8)})`);
+  return { ok: violations.length === 0, violations };
 }
 
 function parseProposalRisk(worktreePath, changeName) {
@@ -527,6 +553,8 @@ module.exports = {
   parseTasksProgress,
   ensureWorktree,
   auditBoundary,
+  snapshotWorkingFiles,
+  auditHomologarSnapshot,
   parseProposalRisk,
   parseReviewReport,
   readHandoffSnippet,
