@@ -3,8 +3,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const crypto = require("crypto");
-const { execSync } = require("child_process");
+const { collectTelemetry, lintDiff } = require("./lib/telemetry.cjs");
 
 const KIT_ROOT = path.resolve(__dirname, "..");
 const CORE_DIR = path.join(KIT_ROOT, "core");
@@ -39,15 +38,6 @@ const REQUIRED_HOOKS = [
   "worker-bridge.cjs"
 ];
 
-const SENSITIVE_PATH_REGEXES = [
-  /(^|\/)migrations?\//i,
-  /(^|\/)(auth|security|permissions?|rbac|rls|tenant)\b/i,
-  /(^|\/)(dockerfile|docker-compose|compose\.ya?ml)/i,
-  /(^|\/)\.claude\/settings\.json$/i,
-  /(^|\/)(package\.json|pnpm-workspace\.yaml|[^/]+\.csproj)$/i,
-  /(^|\/)\.env(\.|$)/i
-];
-
 function printHelp() {
   console.log(`
 ai-kit v2.2.5 — Biblioteca Central Multi-IA + Studio + Worker Telegram
@@ -58,6 +48,7 @@ Comandos:
   ai-kit sync [opcoes]       Sincroniza Core (.agent/.claude/shared) + Stack Packs
   ai-kit doctor [opcoes]     Valida ponteiros, paths:, hooks .cjs, blindagens v2.1 e redundancias
   ai-kit telemetry [opcoes]  Coleta telemetria deterministica do git (diff_hash, risco, testes)
+  ai-kit lint-diff [opcoes]  Aplica as regras mecanicas as linhas adicionadas do diff (exit 1 se houver block)
   ai-kit list-stacks         Lista todos os Stack Packs disponiveis com custo estimado em tokens
 
 Opcoes comuns:
@@ -68,7 +59,7 @@ Opcoes comuns:
   --prune                    (sync) Remove arquivos orfaos managed-by: ai-kit fora do plano atual
   --dry-run                  Mostra o que seria feito sem gravar arquivos
   --strict                   (doctor) Trata alertas (WARN) como erro (exit 1)
-  --json                     (telemetry) Imprime saida estruturada em JSON
+  --json                     (telemetry, lint-diff) Imprime saida estruturada em JSON
   --port <numero>            (studio) Porta local do Studio (padrao: 4789)
   --no-open                  (studio) Nao abre o navegador automaticamente
 
@@ -80,6 +71,7 @@ Exemplos:
   ai-kit sync --adopt --mode multi-ia --stacks dotnet,react,postgresql --target .
   ai-kit doctor --strict --target .
   ai-kit telemetry --target .
+  ai-kit lint-diff --target . --json
 `);
 }
 
@@ -645,113 +637,6 @@ function runDoctor(opts) {
   }
 }
 
-function safeGit(cmd, cwd) {
-  try {
-    return execSync(cmd, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  } catch (_) {
-    return null;
-  }
-}
-
-function collectTelemetry(targetRoot) {
-  const isGit = safeGit("git rev-parse --is-inside-work-tree", targetRoot);
-  if (isGit !== "true") {
-    return {
-      isGit: false,
-      error: "Diretorio alvo nao e um repositorio Git."
-    };
-  }
-
-  const branch = safeGit("git rev-parse --abbrev-ref HEAD", targetRoot) || "unknown";
-  const head = safeGit("git rev-parse --short HEAD", targetRoot) || "sem-commit";
-  const porcelain = safeGit("git status --porcelain", targetRoot) || "";
-  const diffStat = safeGit("git diff --stat", targetRoot) || "";
-  const diffStagedStat = safeGit("git diff --cached --stat", targetRoot) || "";
-  const fullDiff = (safeGit("git diff", targetRoot) || "") + "\n" + (safeGit("git diff --cached", targetRoot) || "");
-
-  const dirtyFiles = porcelain
-    ? porcelain.split(/\r?\n/).filter(Boolean).map((line) => line.slice(3).trim().replace(/^"|"$/g, ""))
-    : [];
-
-  const hashInput = `${head}\n${porcelain}\n${fullDiff}`;
-  const diffHash = crypto.createHash("sha256").update(hashInput).digest("hex").slice(0, 12);
-
-  const sensitiveTouched = dirtyFiles.filter((f) => SENSITIVE_PATH_REGEXES.some((re) => re.test(f.replace(/\\/g, "/"))));
-
-  // Inspecao deterministica de integridade de testes e supressoes no diff
-  const testIntegrityAlerts = [];
-  let currentFile = "";
-  let removedAssertions = 0;
-  let addedAssertions = 0;
-  const assertionRe = /\b(Assert\.|expect\s*\(|Should[A-Z]\w*|\.Should\(\))/g;
-  const skipRe = /\b(it|test|describe)\.(skip|only)\s*\(|\b(xit|xtest|xdescribe|fit|fdescribe)\s*\(|\[(Fact|Theory|Test)\s*\([^)]*Skip\s*=|\[Ignore\b/;
-  const suppressRe = /@ts-(ignore|nocheck|expect-error)|eslint-disable|biome-ignore|#pragma\s+warning\s+disable/;
-
-  const isTestPath = (p) => /(^|\/)(tests?|__tests__|e2e|[^/]*\.Tests)\//i.test(p)
-    || /\.(test|spec|e2e)\.[jt]sx?$/i.test(p)
-    || /(Test|Tests|Spec)\.cs$/i.test(p);
-
-  for (const line of fullDiff.split(/\r?\n/)) {
-    if (line.startsWith("+++ b/")) {
-      currentFile = line.slice(6).trim();
-      continue;
-    }
-    if (line.startsWith("+") && !line.startsWith("+++")) {
-      const body = line.slice(1);
-      if (isTestPath(currentFile)) {
-        const m = body.match(assertionRe);
-        if (m) addedAssertions += m.length;
-        if (skipRe.test(body)) {
-          testIntegrityAlerts.push(`skip/only adicionado em ${currentFile}`);
-        }
-      }
-      if (suppressRe.test(body)) {
-        testIntegrityAlerts.push(`supressao de lint/tipo/compilador adicionada em ${currentFile}`);
-      }
-    } else if (line.startsWith("-") && !line.startsWith("---")) {
-      if (isTestPath(currentFile)) {
-        const m = line.slice(1).match(assertionRe);
-        if (m) removedAssertions += m.length;
-      }
-    }
-  }
-
-  if (removedAssertions > addedAssertions) {
-    testIntegrityAlerts.push(`saldo negativo de assertions em testes (-${removedAssertions} / +${addedAssertions})`);
-  }
-
-  // Sugestao deterministica de suites tocadas a partir das extensoes/pastas
-  const hints = new Set();
-  for (const f of dirtyFiles) {
-    const norm = f.replace(/\\/g, "/").toLowerCase();
-    if (norm.endsWith(".cs") || norm.endsWith(".csproj")) hints.add("dotnet");
-    if (norm.endsWith(".tsx") || norm.endsWith(".jsx") || norm.includes("/web/") || norm.includes("/frontend/")) hints.add("frontend");
-    if (norm.includes("e2e/") || norm.endsWith(".e2e.ts") || norm.includes("playwright")) hints.add("e2e");
-    if (norm.endsWith(".ts") || norm.endsWith(".js") || norm.endsWith(".cjs")) hints.add("node");
-    if (norm.endsWith(".sql") || norm.includes("migrations/")) hints.add("database");
-  }
-
-  return {
-    isGit: true,
-    target: targetRoot,
-    branch,
-    head,
-    diffHash,
-    dirtyCount: dirtyFiles.length,
-    dirtyFiles,
-    diffStat: [diffStagedStat, diffStat].filter(Boolean).join("\n") || "sem alteracoes tracked",
-    sensitiveTouched,
-    riskEscalation: sensitiveTouched.length > 0 ? "HIGH (sensitive_paths tocados)" : "normal",
-    testIntegrity: {
-      ok: testIntegrityAlerts.length === 0,
-      addedAssertions,
-      removedAssertions,
-      alerts: Array.from(new Set(testIntegrityAlerts))
-    },
-    suitesHint: Array.from(hints)
-  };
-}
-
 function runTelemetry(opts) {
   const targetRoot = path.resolve(opts.target);
   const data = collectTelemetry(targetRoot);
@@ -787,6 +672,28 @@ function runTelemetry(opts) {
   if (!data.testIntegrity.ok) process.exit(1);
 }
 
+function runLintDiff(opts) {
+  const targetRoot = path.resolve(opts.target);
+  let findings;
+  try {
+    findings = lintDiff(targetRoot, KIT_ROOT);
+  } catch (e) {
+    console.error(`[ERRO] ${e.message}`);
+    process.exit(1);
+  }
+  const blocking = findings.some((f) => f.nivel === "block");
+  if (opts.json) {
+    console.log(JSON.stringify({ ok: !blocking, findings }, null, 2));
+  } else if (findings.length === 0) {
+    console.log("ai-kit lint-diff: nenhum achado nas linhas adicionadas.");
+  } else {
+    for (const f of findings) {
+      console.log(`[${f.nivel === "block" ? "BLOCK" : "WARN"}] ${f.arquivo}:${f.linha} ${f.mensagem}`);
+    }
+  }
+  if (blocking) process.exit(1);
+}
+
 function runListStacks() {
   console.log("Stack Packs disponiveis:");
   for (const s of listAvailableStacks()) {
@@ -817,6 +724,8 @@ function main() {
     runDoctor(opts);
   } else if (cmd === "telemetry") {
     runTelemetry(opts);
+  } else if (cmd === "lint-diff") {
+    runLintDiff(opts);
   } else if (cmd === "list-stacks") {
     runListStacks();
   } else if (cmd === "studio") {
