@@ -353,21 +353,36 @@ function mergeDeep(a, b) {
   return b;
 }
 
-// Interpretadores, shells e lançadores indiretos: com curinga (ou como comando derivado) equivalem a "executar qualquer coisa".
+// Interpretadores, shells e wrappers: como comando de uma regra com curinga (ou derivada) equivalem a "executar qualquer coisa".
 const WILDCARD_UNSAFE_TOOLS = new Set([
   "bash", "sh", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "busybox", "pwsh", "powershell", "cmd", "wsl",
   "node", "deno", "bun", "python", "py", "perl", "ruby", "php", "lua", "eval", "exec", "env", "sudo", "su", "doas",
   "xargs", "find", "awk", "gawk", "sed", "nohup", "timeout", "time", "nice", "command", "builtin", "start",
   "curl", "wget", "ssh", "scp", "nc", "ncat", "telnet"
 ]);
+// Executores de pacote: `npx vitest *` é aceitável, mas `npx *`, `pnpm dlx *` e `npm exec *` liberam qualquer pacote/comando.
+const WILDCARD_RUNNERS = new Set(["npx", "pnpx", "bunx", "uvx", "pipx", "tsx", "ts-node", "dlx", "exec", "x"]);
 
-// Basename do primeiro token, sem extensão de executável nem sufixo de versão (python3.11 -> python).
+// Basename do token, sem extensão executável do Windows nem sufixo de versão (python3.11 -> python).
 function launcherName(token) {
-  return String(token).split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, "").replace(/[\d.]+$/, "");
+  return String(token).split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|bat|com|ps1|vbs|msi|scr|sh|py|js)$/, "").replace(/[\d.]+$/, "");
 }
 
-function isUnsafeLauncher(token) {
-  return WILDCARD_UNSAFE_TOOLS.has(launcherName(token));
+// Analisa o texto do comando antes do primeiro curinga. Devolve o motivo da recusa ou null.
+function launcherIssue(head, wildcard) {
+  if (/["'\\`]/.test(head)) return "aspas, crase ou barra invertida no comando (nao e possivel validar o executavel)";
+  const tokens = head.trim().split(/\s+/).filter(Boolean);
+  // ignora atribuições VAR=valor no início
+  let start = 0;
+  while (start < tokens.length && /^[A-Za-z_]\w*=/.test(tokens[start])) start++;
+  const cmdTokens = tokens.slice(start);
+  if (cmdTokens.length === 0) return "curinga sem comando";
+  if (WILDCARD_UNSAFE_TOOLS.has(launcherName(cmdTokens[0]))) return `"${cmdTokens[0]}" e um shell/interpretador/wrapper generico`;
+  const last = cmdTokens[cmdTokens.length - 1];
+  if (wildcard && (WILDCARD_UNSAFE_TOOLS.has(launcherName(last)) || WILDCARD_RUNNERS.has(launcherName(last)))) {
+    return `curinga logo apos "${last}" executa qualquer coisa`;
+  }
+  return null;
 }
 
 // Motivo de recusa de uma regra vinda de permissions.extra_allow, ou null se pode entrar no allow.
@@ -380,18 +395,18 @@ function allowRuleIssue(rule) {
   if (!m) return null;
   const inner = m[1].trim().replace(/:\*$/, " *");
   if (!inner || /^[*\s]+$/.test(inner)) return "curinga sem comando";
-  const first = inner.split(/\s+/)[0];
-  if (first.includes("*")) return "curinga antes do primeiro token do comando";
-  if (inner.includes("*") && isUnsafeLauncher(first)) return `curinga sobre "${first}" executa qualquer coisa`;
-  return null;
+  const wildcard = inner.includes("*");
+  const head = inner.split("*")[0];
+  if (wildcard && head.trim() === "") return "curinga antes do primeiro token do comando";
+  if (wildcard && !/\s$/.test(head)) return "curinga colado ao comando (use `<comando> *`)";
+  return launcherIssue(head, wildcard);
 }
 
 // Comando de commands.* só vira regra se for literal: sem curinga, parênteses, encadeamento ou redirecionamento.
 function commandRuleIssue(cmd) {
   if (/[\r\n]/.test(cmd)) return "contem quebra de linha";
   if (/[*()`$;|&<>]/.test(cmd)) return "contem caractere de shell ou curinga";
-  if (isUnsafeLauncher(cmd.trim().split(/\s+/)[0])) return "comando e um interpretador/lancador generico";
-  return null;
+  return launcherIssue(cmd, true);
 }
 
 // allow derivado de commands.*: o comando exato e o comando com argumentos extras.
@@ -411,7 +426,7 @@ function commandAllowRules(cfg, warnings) {
     }
     // Comando de um token só (ex.: `npx`, `dotnet`) ganha apenas a regra exata: `<cmd> *` liberaria qualquer subcomando.
     rules.push(`Bash(${cmd.trim()})`);
-    if (/s/.test(cmd.trim())) rules.push(`Bash(${cmd.trim()} *)`);
+    if (cmd.trim().split(/\s+/).length > 1) rules.push(`Bash(${cmd.trim()} *)`);
   }
   return rules;
 }
