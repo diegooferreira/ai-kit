@@ -118,7 +118,28 @@ function sanitizePromptHint(rawPrompt) {
   return firstLine.slice(0, 80) || null;
 }
 
+// Envia só o necessário para o card: comando truncado e caminho do arquivo.
+// Em PermissionRequest o comando vai completo: quem aprova precisa ver tudo (fail-closed contra truncamento).
+function reduceToolInput(input, full) {
+  if (!input || typeof input !== "object") return null;
+  if (full) return input;
+  const out = {};
+  if (typeof input.command === "string") out.command = full ? input.command : input.command.slice(0, 300);
+  if (typeof input.file_path === "string") out.file_path = input.file_path;
+  return out;
+}
+
+function hasRuntimeFile() {
+  return candidateDiscoveryPaths().some((p) => fs.existsSync(p));
+}
+
 async function main() {
+  // Sem worker gerenciado e sem arquivo de runtime: nada a reportar, sem ler stdin nem fetch.
+  if (!WORKER_URL && !hasRuntimeFile()) {
+    emit({});
+    return;
+  }
+
   const raw = readStdin();
   if (!raw.trim()) {
     emit({});
@@ -143,14 +164,12 @@ async function main() {
       source: "worker",
       eventName,
       toolName: payload.tool_name || null,
-      toolInput: payload.tool_input || null,
+      toolInput: reduceToolInput(payload.tool_input, eventName === "PermissionRequest"),
       agentId: payload.agent_id || payload.subagent_id || null,
       agentType: payload.agent_type || payload.subagent_type || null,
       sessionId: payload.session_id || null,
       cwd: payload.cwd || null,
       error: payload.error || payload.reason || null,
-    errorDetails: payload.error_details || payload.api_error || null,
-    lastAssistantMessage: sanitizePromptHint(payload.last_assistant_message),
       errorDetails: payload.error_details || payload.api_error || null,
       lastAssistantMessage: sanitizePromptHint(payload.last_assistant_message),
       promptHint: sanitizePromptHint(payload.prompt),
@@ -206,7 +225,7 @@ async function main() {
     source: "vscode",
     eventName,
     toolName: payload.tool_name || null,
-    toolInput: payload.tool_input || null,
+    toolInput: reduceToolInput(payload.tool_input),
     agentId: payload.agent_id || payload.subagent_id || null,
     agentType: payload.agent_type || payload.subagent_type || null,
     sessionId: payload.session_id || null,

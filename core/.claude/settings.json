@@ -2,8 +2,7 @@
   "_managedBy": "ai-kit",
   "model": "sonnet",
   "env": {
-    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "55",
-    "ENABLE_STOP_REVIEW": "0"
+    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "55"
   },
   "permissions": {
     "allow": [
@@ -85,7 +84,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit",
+        "matcher": "Write|Edit|MultiEdit|Bash",
         "hooks": [
           {
             "type": "command",
@@ -103,7 +102,7 @@
         ]
       },
       {
-        "matcher": ".*",
+        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
