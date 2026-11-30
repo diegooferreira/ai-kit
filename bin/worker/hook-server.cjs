@@ -13,6 +13,7 @@ class HookBridgeServer {
     this.onEvent = opts.onEvent || (() => {});
     this.onMirrorEvent = opts.onMirrorEvent || (() => {});
     this.onPermissionRequest = opts.onPermissionRequest || (() => {});
+    this.onAdminApprove = opts.onAdminApprove || (() => ({ ok: false, message: "indisponível" }));
     this.pending = new Map();
     this.server = null;
   }
@@ -86,6 +87,18 @@ class HookBridgeServer {
     } catch (_) {
       res.writeHead(400);
       res.end();
+      return;
+    }
+
+    if (req.url === "/admin/approve") {
+      let result;
+      try {
+        result = await this.onAdminApprove(String(payload.projectId || ""));
+      } catch (err) {
+        result = { ok: false, message: err.message };
+      }
+      res.writeHead(result.ok ? 200 : 404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(result));
       return;
     }
 

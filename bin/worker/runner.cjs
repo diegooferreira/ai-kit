@@ -565,9 +565,10 @@ function buildAgyArgs(prompt, stage, defaults, project) {
   const effortMap = {
     explore: defaults.agyExploreEffort || "high",
     propose: defaults.agyProposeEffort || "high",
-    homologar: defaults.agyQaEffort || "medium"
+    homologar: defaults.agyQaEffort || "medium",
+    concluir: "low"
   };
-  const mode = stage === "homologar"
+  const mode = stage === "homologar" || stage === "concluir"
     ? (defaults.agyQaMode || "auto")
     : (defaults.agySpecMode || "accept-edits");
   const timeoutSec = Math.max(60, (Number(defaults.stageTimeoutMin) || 25) * 60);
