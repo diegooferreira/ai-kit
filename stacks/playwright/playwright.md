@@ -1,10 +1,8 @@
 ---
 managed-by: ai-kit
 paths:
-  - "**/e2e/**"
-  - "**/*.spec.ts"
-  - "**/*.e2e.ts"
-  - "**/playwright.config.*"
+  - "{{roots.web}}/**/e2e/**"
+  - "{{roots.web}}/**/*.e2e.ts"
 ---
 
 # Stack Pack: Playwright / Testes E2E

@@ -1,8 +1,8 @@
 ---
 managed-by: ai-kit
 paths:
-  - "**/*.cs"
-  - "**/*.csproj"
+  - "{{roots.api}}/**/*.cs"
+  - "{{roots.api}}/**/*.csproj"
   - "**/*.sln"
   - "**/*.slnx"
 ---

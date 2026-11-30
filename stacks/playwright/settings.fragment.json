@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx playwright test *)"
+    ],
+    "deny": [
+      "Read(**/playwright-report/**)",
+      "Read(**/test-results/**)"
+    ]
+  }
+}

@@ -6,28 +6,6 @@
   },
   "permissions": {
     "allow": [
-      "Bash(dotnet build *)",
-      "Bash(dotnet test *)",
-      "Bash(dotnet format *)",
-      "Bash(msbuild *)",
-      "Bash(vstest.console.exe *)",
-      "Bash(npm run *)",
-      "Bash(npm test *)",
-      "Bash(pnpm build *)",
-      "Bash(pnpm test *)",
-      "Bash(pnpm lint *)",
-      "Bash(pnpm typecheck *)",
-      "Bash(pnpm -C * build *)",
-      "Bash(pnpm -C * test *)",
-      "Bash(pnpm -C * lint *)",
-      "Bash(pnpm -C * typecheck *)",
-      "Bash(pnpm --filter * build *)",
-      "Bash(pnpm --filter * test *)",
-      "Bash(pnpm --filter * lint *)",
-      "Bash(pnpm --filter * typecheck *)",
-      "Bash(npx vitest *)",
-      "Bash(npx tsc *)",
-      "Bash(npx playwright test *)",
       "Bash(ai-kit telemetry *)",
       "Bash(ai-kit doctor *)",
       "Bash(openspec list *)",
@@ -37,9 +15,7 @@
       "Bash(openspec instructions *)",
       "Bash(git status *)",
       "Bash(git diff *)",
-      "Bash(git log *)",
-      "Bash(docker compose ps *)",
-      "Bash(docker compose logs *)"
+      "Bash(git log *)"
     ],
     "deny": [
       "Read(.env)",
@@ -50,14 +26,6 @@
       "Read(**/*.pfx)",
       "Read(**/*.p12)",
       "Read(**/*.pem)",
-      "Read(**/node_modules/**)",
-      "Read(**/bin/**)",
-      "Read(**/obj/**)",
-      "Read(**/dist/**)",
-      "Read(**/coverage/**)",
-      "Read(**/TestResults/**)",
-      "Read(**/package-lock.json)",
-      "Read(**/pnpm-lock.yaml)",
       "Read(openspec/changes/archive/**)",
       "Read(~/.claude/**)",
       "Read(~/.gemini/**)",
@@ -76,9 +44,7 @@
       "MultiEdit(**/openspec/changes/*/proposal.md)",
       "MultiEdit(**/openspec/changes/*/design.md)",
       "MultiEdit(**/openspec/changes/*/specs/**)",
-      "Read(.ai-kit-backup/**)",
-      "Read(**/playwright-report/**)",
-      "Read(**/test-results/**)"
+      "Read(.ai-kit-backup/**)"
     ]
   },
   "hooks": {
