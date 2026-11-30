@@ -353,29 +353,67 @@ function mergeDeep(a, b) {
   return b;
 }
 
+// Interpretadores/downloaders com curinga equivalem a "executar qualquer coisa".
+const WILDCARD_UNSAFE_TOOLS = /^(bash|sh|zsh|fish|dash|pwsh|powershell|cmd|node|python3?|perl|ruby|eval|exec|env|sudo|curl|wget|ssh)$/i;
+
+// Motivo de recusa de uma regra Bash vinda de permissions.extra_allow, ou null se pode entrar no allow.
+function allowRuleIssue(rule) {
+  const m = /^Bash\(([\s\S]*)\)$/.exec(String(rule).trim());
+  if (!m) return null;
+  const inner = m[1].trim();
+  if (!inner || /^\*+$/.test(inner)) return "curinga sem comando";
+  const first = inner.split(/\s+/)[0];
+  if (inner.includes("*") && WILDCARD_UNSAFE_TOOLS.test(first)) return `curinga sobre "${first}" executa qualquer coisa`;
+  return null;
+}
+
+// Comando de commands.* só vira regra se for literal: sem curinga, parênteses, encadeamento ou redirecionamento.
+function commandRuleIssue(cmd) {
+  if (/[\r\n]/.test(cmd)) return "contem quebra de linha";
+  if (/[*()`$;|&<>]/.test(cmd)) return "contem caractere de shell ou curinga";
+  if (WILDCARD_UNSAFE_TOOLS.test(cmd.trim().split(/\s+/)[0])) return "comando e um interpretador/downloader generico";
+  return null;
+}
+
 // allow derivado de commands.*: o comando exato e o comando com argumentos extras.
-function commandAllowRules(cfg) {
+function commandAllowRules(cfg, warnings) {
   const cmds = [];
-  for (const key of ["build", "test", "lint", "sanity_build"]) cmds.push(cfg.commands[key]);
-  if (cfg.commands.suites) cmds.push(...Object.values(cfg.commands.suites));
+  for (const key of ["build", "test", "lint", "sanity_build"]) cmds.push([`commands.${key}`, cfg.commands[key]]);
+  if (cfg.commands.suites) {
+    for (const [name, cmd] of Object.entries(cfg.commands.suites)) cmds.push([`commands.suites.${name}`, cmd]);
+  }
   const rules = [];
-  for (const cmd of cmds) {
-    if (!isNonEmptyString(cmd) || /[\r\n]/.test(cmd)) continue;
+  for (const [key, cmd] of cmds) {
+    if (!isNonEmptyString(cmd)) continue;
+    const issue = commandRuleIssue(cmd);
+    if (issue) {
+      if (warnings) warnings.push(`${key} fora do allow derivado (${issue}); use permissions.extra_allow se for intencional.`);
+      continue;
+    }
     rules.push(`Bash(${cmd.trim()})`, `Bash(${cmd.trim()} *)`);
   }
   return rules;
 }
 
 // settings.base.json + settings.fragment.json das stacks + extra_allow + allow dos commands.
-function buildSettings(mode, stacks, cfg) {
+function buildSettings(mode, stacks, cfg, warnings) {
   let merged = JSON.parse(fs.readFileSync(path.join(CORE_DIR, ".claude", "settings.base.json"), "utf8"));
-  for (const stack of stacks) {
+  const known = listAvailableStacks();
+  for (const stack of stacks.filter((st) => known.includes(st))) {
     const fragPath = path.join(STACKS_DIR, stack, STACK_FRAGMENT);
     if (fs.existsSync(fragPath)) merged = mergeDeep(merged, JSON.parse(fs.readFileSync(fragPath, "utf8")));
   }
-  const extra = Array.isArray(cfg.permissions.extra_allow) ? cfg.permissions.extra_allow.filter(isNonEmptyString) : [];
+  const extra = [];
+  for (const rule of Array.isArray(cfg.permissions.extra_allow) ? cfg.permissions.extra_allow.filter(isNonEmptyString) : []) {
+    const issue = allowRuleIssue(rule);
+    if (issue) {
+      if (warnings) warnings.push(`permissions.extra_allow "${rule}" ignorada (${issue}).`);
+      continue;
+    }
+    extra.push(rule.trim());
+  }
   const perms = merged.permissions || {};
-  perms.allow = [...new Set([...(perms.allow || []), ...commandAllowRules(cfg), ...extra])];
+  perms.allow = [...new Set([...(perms.allow || []), ...commandAllowRules(cfg, warnings), ...extra])];
   const deny = perms.deny || [];
   perms.deny = mode === "claude"
     ? deny.filter((item) => !MULTI_IA_ONLY_DENY.has(item))
@@ -439,7 +477,7 @@ function buildSyncPlan(mode, stacks, cfg) {
       if (f.rel.replace(/\\/g, "/") === "settings.base.json") continue;
       add(path.join(".claude", f.rel), fs.readFileSync(f.full, "utf8"));
     }
-    add(".claude/settings.json", buildSettings(mode, stacks, cfg));
+    add(".claude/settings.json", buildSettings(mode, stacks, cfg, warnings));
     for (const f of walkFiles(sharedSrc)) add(path.join(".claude", f.rel), fs.readFileSync(f.full, "utf8"));
     addStacks(".claude");
   }
