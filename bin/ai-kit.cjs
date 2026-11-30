@@ -55,6 +55,7 @@ Comandos:
   ai-kit sync [opcoes]       Sincroniza Core (.agent/.claude/shared) + Stack Packs
   ai-kit doctor [opcoes]     Valida ponteiros, paths:, hooks .cjs, blindagens v2.1 e redundancias
   ai-kit telemetry [opcoes]  Coleta telemetria deterministica do git (diff_hash, risco, testes)
+  ai-kit close <change>      Fecha a change: gates, archive, commit, merge --no-ff, push, remove worktree (--target <dir> --type <tipo> --message <resumo>)
   ai-kit lint-diff [opcoes]  Aplica as regras mecanicas as linhas adicionadas do diff (exit 1 se houver block)
   ai-kit list-stacks         Lista todos os Stack Packs disponiveis com custo estimado em tokens
 
@@ -989,6 +990,10 @@ function main() {
       console.error("Erro no worker:", err.message);
       process.exit(1);
     });
+    return;
+  }
+  if (process.argv[2] === "close") {
+    require("./lib/close.cjs").runCloseCli(process.argv.slice(3), { parseProjectYaml });
     return;
   }
   const { cmd, opts } = parseArgs(process.argv);
