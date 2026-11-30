@@ -1,6 +1,9 @@
 # Dados locais do Worker (contém Bot Token do Telegram — nunca commitar)
 .worker-data/
 
+# Pacotes de entrega locais
+*.zip
+
 # Temporários e dependências
 node_modules/
 .tmp/

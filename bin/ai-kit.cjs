@@ -47,13 +47,13 @@ const REQUIRED_HOOKS = [
 
 function printHelp() {
   console.log(`
-ai-kit v2.2.5 — Biblioteca Central Multi-IA + Studio + Worker Telegram
+ai-kit v${KIT_VERSION} — Biblioteca Central Multi-IA + Studio + Worker Telegram
 
 Comandos:
   ai-kit studio [opcoes]     Abre o AI-Kit Studio (painel web local de gestao e playbooks)
   ai-kit worker <subcmd>     Orquestrador Multi-IA headless via Telegram (setup-telegram|start|status|approve|doctor)
   ai-kit sync [opcoes]       Sincroniza Core (.agent/.claude/shared) + Stack Packs
-  ai-kit doctor [opcoes]     Valida ponteiros, paths:, hooks .cjs, blindagens v2.1 e redundancias
+  ai-kit doctor [opcoes]     Valida ponteiros, paths:, hooks .cjs, blindagens anti-vibe-coding e redundancias
   ai-kit telemetry [opcoes]  Coleta telemetria deterministica do git (diff_hash, risco, testes)
   ai-kit close <change>      Fecha a change: gates, archive, commit, merge --no-ff, push, remove worktree (--target <dir> --type <tipo> --message <resumo>)
   ai-kit lint-diff [opcoes]  Aplica as regras mecanicas as linhas adicionadas do diff (exit 1 se houver block)
@@ -683,7 +683,7 @@ function runDoctor(opts) {
   const warn = (msg) => { warns++; console.log(`  [WARN]  ${msg}`); };
   const err = (msg) => { errors++; console.log(`  [ERRO]  ${msg}`); };
 
-  console.log(`\nai-kit doctor v2.2.5 -> ${targetRoot}\n`);
+  console.log(`\nai-kit doctor v${KIT_VERSION} -> ${targetRoot}\n`);
 
   // 1. Contrato .ai/project.yaml
   if (!cfg.exists) {
@@ -774,7 +774,7 @@ function runDoctor(opts) {
     }
   }
 
-  // 7. Hooks .cjs + checagens anti-vibe-coding v2.1
+  // 7. Hooks .cjs + checagens anti-vibe-coding
   const hooksDir = path.join(targetRoot, ".claude", "hooks");
   if (mode !== "gemini") {
     if (!fs.existsSync(hooksDir)) {
