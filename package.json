@@ -8,7 +8,8 @@
   },
   "scripts": {
     "studio": "node ./bin/ai-kit.cjs studio",
-    "worker": "node ./bin/ai-kit.cjs worker start"
+    "worker": "node ./bin/ai-kit.cjs worker start",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18.0.0"
