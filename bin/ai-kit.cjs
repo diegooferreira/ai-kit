@@ -353,17 +353,36 @@ function mergeDeep(a, b) {
   return b;
 }
 
-// Interpretadores/downloaders com curinga equivalem a "executar qualquer coisa".
-const WILDCARD_UNSAFE_TOOLS = /^(bash|sh|zsh|fish|dash|pwsh|powershell|cmd|node|python3?|perl|ruby|eval|exec|env|sudo|curl|wget|ssh)$/i;
+// Interpretadores, shells e lançadores indiretos: com curinga (ou como comando derivado) equivalem a "executar qualquer coisa".
+const WILDCARD_UNSAFE_TOOLS = new Set([
+  "bash", "sh", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "busybox", "pwsh", "powershell", "cmd", "wsl",
+  "node", "deno", "bun", "python", "py", "perl", "ruby", "php", "lua", "eval", "exec", "env", "sudo", "su", "doas",
+  "xargs", "find", "awk", "gawk", "sed", "nohup", "timeout", "time", "nice", "command", "builtin", "start",
+  "curl", "wget", "ssh", "scp", "nc", "ncat", "telnet"
+]);
 
-// Motivo de recusa de uma regra Bash vinda de permissions.extra_allow, ou null se pode entrar no allow.
+// Basename do primeiro token, sem extensão de executável nem sufixo de versão (python3.11 -> python).
+function launcherName(token) {
+  return String(token).split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, "").replace(/[\d.]+$/, "");
+}
+
+function isUnsafeLauncher(token) {
+  return WILDCARD_UNSAFE_TOOLS.has(launcherName(token));
+}
+
+// Motivo de recusa de uma regra vinda de permissions.extra_allow, ou null se pode entrar no allow.
+// Só aceita `Bash(...)` com o nome da ferramenta exato; qualquer outra forma de "Bash" é recusada.
 function allowRuleIssue(rule) {
-  const m = /^Bash\(([\s\S]*)\)$/.exec(String(rule).trim());
+  const r = String(rule).trim();
+  if (/^bash$/i.test(r)) return "Bash sem padrao libera todos os comandos";
+  if (/^bash\s*\(/i.test(r) && !/^Bash\(/.test(r)) return "nome da ferramenta deve ser exatamente Bash";
+  const m = /^Bash\(([\s\S]*)\)$/.exec(r);
   if (!m) return null;
-  const inner = m[1].trim();
-  if (!inner || /^\*+$/.test(inner)) return "curinga sem comando";
+  const inner = m[1].trim().replace(/:\*$/, " *");
+  if (!inner || /^[*\s]+$/.test(inner)) return "curinga sem comando";
   const first = inner.split(/\s+/)[0];
-  if (inner.includes("*") && WILDCARD_UNSAFE_TOOLS.test(first)) return `curinga sobre "${first}" executa qualquer coisa`;
+  if (first.includes("*")) return "curinga antes do primeiro token do comando";
+  if (inner.includes("*") && isUnsafeLauncher(first)) return `curinga sobre "${first}" executa qualquer coisa`;
   return null;
 }
 
@@ -371,7 +390,7 @@ function allowRuleIssue(rule) {
 function commandRuleIssue(cmd) {
   if (/[\r\n]/.test(cmd)) return "contem quebra de linha";
   if (/[*()`$;|&<>]/.test(cmd)) return "contem caractere de shell ou curinga";
-  if (WILDCARD_UNSAFE_TOOLS.test(cmd.trim().split(/\s+/)[0])) return "comando e um interpretador/downloader generico";
+  if (isUnsafeLauncher(cmd.trim().split(/\s+/)[0])) return "comando e um interpretador/lancador generico";
   return null;
 }
 
@@ -390,7 +409,9 @@ function commandAllowRules(cfg, warnings) {
       if (warnings) warnings.push(`${key} fora do allow derivado (${issue}); use permissions.extra_allow se for intencional.`);
       continue;
     }
-    rules.push(`Bash(${cmd.trim()})`, `Bash(${cmd.trim()} *)`);
+    // Comando de um token só (ex.: `npx`, `dotnet`) ganha apenas a regra exata: `<cmd> *` liberaria qualquer subcomando.
+    rules.push(`Bash(${cmd.trim()})`);
+    if (/s/.test(cmd.trim())) rules.push(`Bash(${cmd.trim()} *)`);
   }
   return rules;
 }
