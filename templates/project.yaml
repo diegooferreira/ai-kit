@@ -1,0 +1,45 @@
+project:
+  name: "{{name}}"
+
+ai:
+  mode: {{mode}}
+
+stacks:
+{{stacks}}
+
+paths:
+  application_map: APPLICATION_MAP.md
+  plan: docs/plano.md
+  queue_dir: docs/fila
+  decisions: docs/decisoes.md
+  technical_memory: docs/memoria-tecnica.md
+  open_questions: docs/pendencias.md
+  business_rules: docs/regras-de-negocio.md
+  domain_rules_dir: .claude/rules/dominio
+  qa_sandbox: .tmp/homologacao
+
+automation:
+  explore: ask            # ask | auto (auto = segue para propose se não houver dúvida bloqueante)
+  max_auto_fix: 1         # rodadas automáticas de correção (proposta e homologação)
+  close: telegram         # pc | telegram (risk high sempre pc)
+  resume_on_quota: true
+
+commands:
+  build: "{{build}}"
+  test: "{{test}}"
+  lint: "{{lint}}"
+  sanity_build: "{{build}}"
+  suites: {}              # ex.: api: "dotnet test src/Api.Tests"
+
+reviewers: []             # ex.: - { skill: revisar-ui, paths: ["web/**"] }
+
+guardrails:
+  ternary: block          # block | warn | off
+
+permissions:
+  extra_allow: []         # ex.: ["Bash(docker compose up *)"]
+
+roots: {}                 # preenche {{roots.x}} nos globs das stacks; ex.: api: src/Api
+
+limits:
+  max_parallel_subagents: 2

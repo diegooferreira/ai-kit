@@ -1313,7 +1313,7 @@
       const content = document.getElementById("editor-textarea").value;
       const res = await fetch("/api/file", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Studio-Token": window.STUDIO_TOKEN },
         body: JSON.stringify({ path: state.selectedPath, content })
       });
       const data = await res.json();
@@ -1334,7 +1334,7 @@
     async function deleteCurrentFile() {
       if (!state.selectedPath) return;
       if (!confirm(`Excluir permanentemente "${state.selectedPath}" do AI-Kit?`)) return;
-      const res = await fetch(`/api/item?path=${encodeURIComponent(state.selectedPath)}`, { method: "DELETE" });
+      const res = await fetch(`/api/item?path=${encodeURIComponent(state.selectedPath)}`, { method: "DELETE", headers: { "X-Studio-Token": window.STUDIO_TOKEN } });
       const data = await res.json();
       if (!res.ok) {
         toast(data.error || "Não foi possível excluir.", "err");
@@ -1379,7 +1379,7 @@
       }
       const res = await fetch("/api/item", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Studio-Token": window.STUDIO_TOKEN },
         body: JSON.stringify(payload)
       });
       const data = await res.json();
@@ -1449,7 +1449,7 @@
 
       const res = await fetch("/api/cli", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Studio-Token": window.STUDIO_TOKEN },
         body: JSON.stringify(body)
       });
       const data = await res.json();
@@ -1538,73 +1538,8 @@
       `;
     }
 
-    function buildProjectYaml(name, mode, stacksArr, buildCmd, testCmd, lintCmd) {
-      const stacksYaml = stacksArr.length ? stacksArr.map((s) => `  - ${s}`).join("\n") : "  # core-only";
-      return `project:
-  name: "${name}"
-
-ai:
-  mode: ${mode}
-
-stacks:
-${stacksYaml}
-
-paths:
-  application_map: APPLICATION_MAP.md
-  plan: docs/plano.md
-  queue_dir: docs/fila
-  decisions: docs/decisoes.md
-  technical_memory: docs/memoria-tecnica.md
-  open_questions: docs/pendencias.md
-  business_rules: docs/regras-de-negocio.md
-  domain_rules_dir: .claude/rules/dominio
-  qa_sandbox: .tmp/homologacao
-
-commands:
-  build: "${buildCmd}"
-  test: "${testCmd}"${lintCmd ? `\n  lint: "${lintCmd}"` : ""}
-  sanity_build: "${buildCmd}"
-
-limits:
-  max_parallel_subagents: 2
-`;
-    }
-
-    function buildModelosMd() {
-      return `# Matriz de Modelos (Preflight AI-Kit)
-
-| Tier | Papel | Modelos Recomendados |
-|---|---|---|
-| \`T1_ARQUITETO\` | Explorar, propor, revisar proposta (\`fallback_cota: none\`), auditar segurança | Claude Opus / Gemini Pro (raciocínio alto) |
-| \`T2_CONSTRUTOR\` | Implementar bloco, revisar código/UI, homologar, retomar | Claude Sonnet / Gemini Pro |
-| \`T3_OPERADOR\` | \`rodar-testes\`, \`concluir-change\`, \`openspec-archive-change\` | Claude Haiku / Gemini Flash |
-`;
-    }
-
-    function buildAgentsMd(name, mode) {
-      return `# ${name} — Contrato Multi-IA (OpenSpec SDD)
-
-- **Fonte única de configuração:** \`.ai/project.yaml\` (comandos, stacks, caminhos e limites).
-- **Modo de IA:** \`${mode}\`.
-- **Mapa da aplicação:** \`APPLICATION_MAP.md\` (consulte antes de buscar arquivos no disco).
-- **Memória técnica e ADRs:** \`docs/memoria-tecnica.md\` e \`docs/decisoes.md\`.
-- **Fluxo obrigatório:** \`openspec-explore\` (se ambíguo) → \`openspec-propose\` (já roda \`revisar-proposta\`) → aprovação humana → \`/aplicar-change\` → \`homologar-change\` → revisão humana de diff → \`concluir-change\`.
-- **Anti-vibe-coding:** proibido editar código sem change aprovada, proibido enfraquecer testes ou arquivar sem \`ai-kit telemetry\` + revisão humana.
-`;
-    }
-
-    function buildClaudeMd(name) {
-      return `# ${name} — Executor (Claude Code)
-
-1. Leia \`.ai/project.yaml\` para comandos, suítes e caminhos.
-2. Siga \`AGENTS.md\` e as regras em \`.claude/rules/\` (\`geral/\`, \`stacks/\`, \`dominio/\`).
-3. Implemente changes aprovadas exclusivamente via \`/aplicar-change <change>\` (1 bloco por vez, subagente limpo).
-4. Nunca adicione \`2>&1\`, \`| tail\` ou \`| head\` em comandos de build/teste (quebra \`filtrar-saida-testes.cjs\`).
-5. Em caso de dúvida de negócio, design contraditório ou conflito de teste existente, pare como \`BLOQUEADO\`.
-`;
-    }
-
-    function renderGreenfield() {
+    let gfSeq = 0;
+    async function renderGreenfield() {
       const name = document.getElementById("gf-name").value.trim() || "Meu Projeto";
       const slug = document.getElementById("gf-slug").value.trim() || "meu-projeto";
       const mode = document.getElementById("gf-mode").value;
@@ -1613,6 +1548,16 @@ limits:
       const lintCmd = document.getElementById("gf-lint").value.trim();
       const stacks = Array.from(state.gfStacks).sort();
       const stacksArg = stacks.length ? stacks.join(",") : "core-only";
+
+      const seq = ++gfSeq;
+      const tplQuery = new URLSearchParams({ name, mode, stacks: stacks.join(","), build: buildCmd, test: testCmd, lint: lintCmd });
+      let tpl;
+      try {
+        tpl = await (await fetch(`/api/templates?${tplQuery}`)).json();
+      } catch (e) {
+        return;
+      }
+      if (seq !== gfSeq) return;
 
       const psCommands = `# 1. Criar repositório e estrutura base
 mkdir ${slug}
@@ -1678,8 +1623,8 @@ Siga rigorosamente o fluxo OpenSpec SDD do ai-kit:
 
       document.getElementById("gf-output").innerHTML = [
         codeCard(1, "Comandos PowerShell de Inicialização", "CLI", psCommands),
-        codeCard(2, "Arquivo: .ai/project.yaml", "Contrato central", buildProjectYaml(name, mode, stacks, buildCmd, testCmd, lintCmd)),
-        codeCard(3, "Arquivos Base: AGENTS.md & CLAUDE.md", "Raiz do repo", `===== AGENTS.md =====\n${buildAgentsMd(name, mode)}\n===== CLAUDE.md =====\n${buildClaudeMd(name)}\n===== .ai/modelos.md =====\n${buildModelosMd()}\n===== .gitignore (trecho obrigatório) =====\n${gitignore}`),
+        codeCard(2, "Arquivo: .ai/project.yaml", "Contrato central", tpl["project.yaml"]),
+        codeCard(3, "Arquivos Base: AGENTS.md & CLAUDE.md", "Raiz do repo", `===== AGENTS.md =====\n${tpl["AGENTS.md"]}\n===== CLAUDE.md =====\n${tpl["CLAUDE.md"]}\n===== .ai/modelos.md =====\n${tpl["modelos.md"]}\n===== .gitignore (trecho obrigatório) =====\n${gitignore}`),
         codeCard(4, "Prompt 1 — Bootstrap de Macro-Fundações", "Colar no Planejador (T1)", bootstrapPrompt),
         codeCard(5, "Prompt 2 — Disparar a 1ª Change", "Colar no Planejador (T1)", firstChangePrompt),
         codeCard(6, "Resumo do Ciclo Diário (Referência Rápida)", "SDD v2.1", dailyFlow)
