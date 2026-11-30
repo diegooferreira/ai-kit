@@ -399,7 +399,7 @@ async function runStart() {
   orchestrator = new WorkerOrchestrator(cfg, tg, hookServer);
   await orchestrator.start();
 
-  console.log("\n=== AI-Kit Worker v2.2.5 Online (Modo Espelho VS Code ativo) ===");
+  console.log(`\n=== AI-Kit Worker v${require("../../package.json").version} Online (Modo Espelho VS Code ativo) ===`);
   console.log(`  Bot Telegram: @${me.username} (Long Polling ativo)`);
   console.log(`  Hook Bridge:  ${bridgeInfo.url} (protegido por token)`);
   console.log(`  Espelho:      ${RUNTIME_DISCOVERY_PATH}`);

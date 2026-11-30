@@ -84,6 +84,19 @@ test("decideNext: regressão para aplicar respeita circuit breaker max_auto_fix"
   const esgotado = decideNext({ ...base, attempts: { apply_fix: 1 } }, { max_auto_fix: 1 }, run);
   assert.strictEqual(esgotado.gate, "blocked");
   assert.strictEqual(decideNext(base, { max_auto_fix: 0 }, run).gate, "blocked");
+  assert.strictEqual(esgotado.breaker, true);
+  // Handoff zerado pela IA não reinicia o contador guardado pelo worker
+  assert.strictEqual(decideNext(base, { max_auto_fix: 1 }, { ...run, attempts: { apply_fix: 1 } }).breaker, true);
+});
+
+test("decideNext: correção da proposta além do limite vira BLOQUEADA; next.ia humano para", () => {
+  const rev = H({ stage: "03-revisar", status: "PRONTO", next: { stage: "02-propor", ia: "agy", skill: "openspec-update-change" } });
+  assert.strictEqual(decideNext(rev, { max_auto_fix: 1 }).fix, "propose_fix");
+  const d = decideNext({ ...rev, attempts: { propose_fix: 1 } }, { max_auto_fix: 1 });
+  assert.strictEqual(d.gate, "blocked");
+  assert.strictEqual(d.breaker, true);
+  const humano = H({ stage: "02-propor", status: "PRONTO", next: { stage: "03-revisar", ia: "humano", skill: "revisar-proposta" } });
+  assert.strictEqual(decideNext(humano, {}).gate, "blocked");
 });
 
 test("decideNext: regressão que não é para aplicar é bloqueada", () => {

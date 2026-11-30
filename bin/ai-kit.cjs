@@ -364,24 +364,48 @@ const WILDCARD_UNSAFE_TOOLS = new Set([
 // Executores de pacote: `npx vitest *` é aceitável, mas `npx *`, `pnpm dlx *` e `npm exec *` liberam qualquer pacote/comando.
 const WILDCARD_RUNNERS = new Set(["npx", "pnpx", "bunx", "uvx", "pipx", "tsx", "ts-node", "dlx", "exec", "x"]);
 
+// Prefixos VAR=valor aceitos antes do comando; qualquer outro (PATH, NODE_OPTIONS, LD_*...) é recusado.
+const SAFE_ENV_PREFIXES = new Set(["CI", "NODE_ENV"]);
+// Palavras de UNSAFE comuns como subcomando (`npm start`); só barram na posição do executável.
+const SUBCOMMAND_OK = new Set(["start", "time", "find", "command", "builtin"]);
+
 // Basename do token, sem extensão executável do Windows nem sufixo de versão (python3.11 -> python).
+// Repete até estabilizar: `node.exe.`, `python3.11.exe` e `bash.sh.exe` caem no nome base.
 function launcherName(token) {
-  return String(token).split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|bat|com|ps1|vbs|msi|scr|sh|py|js)$/, "").replace(/[\d.]+$/, "");
+  let cur = String(token).split(/[\\/]/).pop().toLowerCase();
+  for (;;) {
+    const next = cur
+      .replace(/[.\s]+$/, "")
+      .replace(/\.(exe|cmd|bat|com|ps1|vbs|msi|scr|sh|py|js)$/, "")
+      .replace(/[\d.]+$/, "");
+    if (next === cur) return cur;
+    cur = next;
+  }
 }
 
 // Analisa o texto do comando antes do primeiro curinga. Devolve o motivo da recusa ou null.
 function launcherIssue(head, wildcard) {
   if (/["'\\`]/.test(head)) return "aspas, crase ou barra invertida no comando (nao e possivel validar o executavel)";
   const tokens = head.trim().split(/\s+/).filter(Boolean);
-  // ignora atribuições VAR=valor no início
   let start = 0;
-  while (start < tokens.length && /^[A-Za-z_]\w*=/.test(tokens[start])) start++;
+  while (start < tokens.length && /^[A-Za-z_]\w*=/.test(tokens[start])) {
+    const name = tokens[start].split("=")[0];
+    if (!SAFE_ENV_PREFIXES.has(name)) return `atribuicao de ambiente "${name}=" antes do comando`;
+    start++;
+  }
   const cmdTokens = tokens.slice(start);
   if (cmdTokens.length === 0) return "curinga sem comando";
   if (WILDCARD_UNSAFE_TOOLS.has(launcherName(cmdTokens[0]))) return `"${cmdTokens[0]}" e um shell/interpretador/wrapper generico`;
-  const last = cmdTokens[cmdTokens.length - 1];
-  if (wildcard && (WILDCARD_UNSAFE_TOOLS.has(launcherName(last)) || WILDCARD_RUNNERS.has(launcherName(last)))) {
-    return `curinga logo apos "${last}" executa qualquer coisa`;
+  // Demais posições: flags e `--` não contam como pacote/subcomando.
+  const words = cmdTokens.slice(1).filter((t) => t !== "--" && !t.startsWith("-"));
+  const unsafe = words.find((t) => WILDCARD_UNSAFE_TOOLS.has(launcherName(t)) && !SUBCOMMAND_OK.has(launcherName(t)));
+  if (unsafe) return `"${unsafe}" e um shell/interpretador/wrapper generico`;
+  if (wildcard) {
+    const all = [cmdTokens[0], ...words];
+    const lastWord = all[all.length - 1];
+    if (WILDCARD_RUNNERS.has(launcherName(lastWord))) {
+      return `curinga apos "${lastWord}" sem pacote explicito executa qualquer coisa`;
+    }
   }
   return null;
 }

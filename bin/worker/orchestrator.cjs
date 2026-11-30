@@ -50,6 +50,10 @@ const {
 } = require("./router.cjs");
 const { parseProjectYaml } = require("../ai-kit.cjs");
 
+const KIT_VERSION = (() => {
+  try { return require("../../package.json").version; } catch (_) { return "0.0.0"; }
+})();
+
 // Rótulos e esforço por ação do roteador
 const ACTIONS = {
   explore: { label: "01-Explorar", agyStage: "explore", iaLabel: "Antigravity CLI (T1 · high)" },
@@ -219,7 +223,7 @@ class WorkerOrchestrator {
       const names = Object.keys(this.cfg.projects || {});
       await this.tg.sendMessage(
         this.chatId,
-        `🟢 AI-Kit Worker v2.2.5 online (Modo Espelho VS Code ativo).\nProjetos monitorados (${names.length}): ${names.join(", ") || "nenhum"}\nUse /status dentro do tópico de cada projeto.`,
+        `🟢 AI-Kit Worker v${KIT_VERSION} online (Modo Espelho VS Code ativo).\nProjetos monitorados (${names.length}): ${names.join(", ") || "nenhum"}\nUse /status dentro do tópico de cada projeto.`,
         { threadId: this.cfg.telegram.generalThreadId, silent: true }
       ).catch(() => {});
     }
@@ -1036,7 +1040,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
 
     if (!proj) {
       if (cmd === "/status") {
-        const lines = ["📊 Painel Geral — AI-Kit Worker v2.2.5"];
+        const lines = [`📊 Painel Geral — AI-Kit Worker v${KIT_VERSION}`];
         const diskWindowSec = Number(this.cfg.defaults.diskActiveWindowSec) || 120;
         for (const [id, p] of Object.entries(this.cfg.projects || {})) {
           const r = this.getRun(id);
@@ -1230,7 +1234,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
   helpText(proj) {
     const scope = proj ? `Projeto do tópico: ${proj.id} (${proj.path})` : "Tópico Geral";
     return [
-      `🤖 AI-Kit Worker v2.2.5 — ${scope}`,
+      `🤖 AI-Kit Worker v${KIT_VERSION} — ${scope}`,
       "",
       "/status — Força atualização ao vivo do Card (Worker ou VS Code espelhado)",
       "/fila — Lista próximas fatias pendentes",
@@ -1414,6 +1418,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       run.approved = null;
       run.pcApprovedHighRisk = false;
       run.resumeAt = null;
+      run.attempts = { propose_fix: 0, apply_fix: 0 };
     }
     run.changeName = changeName;
     run.worktreePath = wt.worktreePath;
@@ -1544,11 +1549,12 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       // Circuit breaker de autocorreção: só o worker incrementa attempts
       const fm = this.readHandoff(run) || {};
       const cur = fm.attempts && typeof fm.attempts === "object" ? fm.attempts : {};
-      const attempts = {
-        propose_fix: Number.parseInt(cur.propose_fix, 10) || 0,
-        apply_fix: Number.parseInt(cur.apply_fix, 10) || 0
-      };
+      const saved = run.attempts && typeof run.attempts === "object" ? run.attempts : {};
+      const pick = (k) => Math.max(Number.parseInt(cur[k], 10) || 0, Number.parseInt(saved[k], 10) || 0);
+      const attempts = { propose_fix: pick("propose_fix"), apply_fix: pick("apply_fix") };
       attempts[d.fix] += 1;
+      run.attempts = attempts;
+      this.persist();
       this.patchHandoff(run, { attempts });
       await this.tg.sendMessage(
         this.chatId,
@@ -1750,6 +1756,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       return;
     }
 
+    if (d.breaker) this.patchHandoff(run, { status: "BLOQUEADA", gate: "human" });
     run.status = "BLOCKED";
     run.lastSummary = String(d.motivo || "Bloqueado.").split("\n")[0].slice(0, 200);
     this.persist();

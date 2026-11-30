@@ -25,9 +25,10 @@ Economize contexto: use `entrega.md`, `handoff.md` e `git diff --stat`. Atualize
 - Nunca edite `openspec/specs/` manualmente (`openspec archive` aplica as delta specs).
 
 ## 2. Fechar
-1. Grave o `handoff.md` conforme o template (`stage: 06-concluir`, `status: HOMOLOGADO`, `gate: none`, `diff_hash` inalterado, 1 linha no Histórico). Não altere código depois disto: o `Diff_Hash` precisa continuar igual ao de `entrega.md`.
+1. Não altere código nem o `stage` do `handoff.md` antes do CLI: o `Diff_Hash` precisa continuar igual ao de `entrega.md` e o handoff precisa seguir `status: HOMOLOGADO`.
 2. Rode `ai-kit close <change> [--type <feat|fix|refactor|docs|test|chore>] [--message "<resumo>"]` no worktree (ou `--target <dir>`). Sem `--type`/`--message`, usa `feat` e o título do `proposal.md`.
-3. O CLI para no primeiro gate que falhar (entrega, `Diff_Hash`, `tasks.md`, handoff `HOMOLOGADO`, `openspec validate --strict`, `commands.sanity_build`) com exit ≠ 0. Reporte a mensagem e devolva ao `/aplicar-change` ou `homologar-change`; não contorne o gate.
+3. O CLI para no primeiro gate que falhar (entrega, `Diff_Hash`, `tasks.md`, handoff `HOMOLOGADO`, `openspec validate --strict`, `commands.sanity_build`) com exit ≠ 0. Reporte a mensagem e devolva ao `/aplicar-change` ou `homologar-change`; não contorne o gate e **não** grave `06-concluir`.
+   Só com exit 0, e se o `handoff.md` ainda existir (sem CLI openspec não há archive), grave `stage: 06-concluir` com 1 linha no Histórico.
 4. Se o CLI avisar que não removeu o worktree (lock), repasse o aviso ao usuário: "feche o VS Code e rode `git worktree remove <path>`".
 5. Merge com conflito ou checkout principal sujo: o CLI aborta; informe ao usuário e pare.
 

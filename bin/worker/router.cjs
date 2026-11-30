@@ -135,10 +135,14 @@ function effectiveRisk(...sources) {
   return cands.sort((a, b) => RISK_RANK[b] - RISK_RANK[a])[0] || "medium";
 }
 
-function attemptsOf(handoff, key) {
-  const a = handoff && typeof handoff.attempts === "object" ? handoff.attempts : {};
-  const n = Number.parseInt(a[key], 10);
-  return Number.isFinite(n) && n >= 0 ? n : 0;
+// Maior valor entre handoff e state.json do worker: a IA consegue zerar o handoff, não o state.json.
+function attemptsOf(handoff, key, run) {
+  const read = (src) => {
+    const a = src && typeof src.attempts === "object" && src.attempts ? src.attempts : {};
+    const n = Number.parseInt(a[key], 10);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  };
+  return Math.max(read(handoff), read(run));
 }
 
 function step(skill, extra = {}) {
@@ -148,6 +152,11 @@ function step(skill, extra = {}) {
 
 function stop(gate, motivo) {
   return { stop: true, gate, motivo };
+}
+
+// Circuit breaker estourado: o worker grava `status: BLOQUEADA, gate: human` no handoff (contratos.md §3).
+function breaker(motivo) {
+  return { ...stop("blocked", motivo), breaker: true };
 }
 
 function approvalGate(risk) {
@@ -210,8 +219,8 @@ function decideNext(handoff, automation, run) {
     if (gate === "none" && target && STAGES.indexOf(target) < STAGES.indexOf(stage)) {
       if (skill !== "aplicar-change") return stop("blocked", `Regressão não suportada: ${stage} → ${target}.`);
       if (!isApproved(handoff, r, risk)) return approvalGate(risk);
-      if (attemptsOf(handoff, "apply_fix") >= maxFix) {
-        return stop("blocked", `Limite de autocorreção do apply atingido (${maxFix}).`);
+      if (attemptsOf(handoff, "apply_fix", r) >= maxFix) {
+        return breaker(`Limite de autocorreção do apply atingido (${maxFix}).`);
       }
       return step(skill, { fix: "apply_fix" });
     }
@@ -230,12 +239,17 @@ function decideNext(handoff, automation, run) {
 
   if (stage === "01-explorar" && auto.explore !== "auto") return stop("explore", "automation.explore = ask.");
 
+  const next = handoff && typeof handoff.next === "object" ? handoff.next : {};
+  if (String(next.ia || "").trim().toLowerCase() === "humano") {
+    return stop("blocked", `next.ia = humano em ${stage}: etapa reservada ao usuário.`);
+  }
+
   const skill = nextSkill(handoff);
   if (!skill) return stop("blocked", `Handoff sem next válido em ${stage}.`);
 
   if (skill === "openspec-update-change") {
-    if (attemptsOf(handoff, "propose_fix") >= maxFix) {
-      return { ...approvalGate(risk), motivo: `Revisão com bloqueantes após ${maxFix} correção(ões) automática(s) — decisão humana.` };
+    if (attemptsOf(handoff, "propose_fix", r) >= maxFix) {
+      return breaker(`Revisão com bloqueantes após ${maxFix} correção(ões) automática(s) — decisão humana.`);
     }
     return step(skill, { fix: "propose_fix" });
   }
