@@ -8,13 +8,15 @@ Repositório centralizado de skills, subagentes, rules modulares (`paths:`), hoo
 
 ## 1. Instalação Única na Máquina (Windows PowerShell)
 
-Extraia o `ai-kit` em `D:\Projetos\ai-kit` e registre o comando global:
+Clone ou extraia o kit em `D:\Projetos\ai-kit-studio` e registre o comando global:
 
 ```powershell
-cd D:\Projetos\ai-kit
+cd D:\Projetos\ai-kit-studio
 npm link
 ai-kit --help
 ```
+
+O `npm link` aponta o comando global para a pasta do kit. Para atualizar o kit, basta atualizar o código dessa pasta (por exemplo, `git pull`), sem rodar o `npm link` de novo.
 
 Para abrir o painel visual de gestão, edição de skills/rules, orçamento de tokens e gerador de templates/prompts:
 
@@ -155,7 +157,45 @@ roots:                    # preenche {{roots.x}} nos globs das stacks
   web: web
 ```
 
-O mínimo para projetos existentes é o bloco `automation:`. Modelo completo em `templates/project.yaml`.
+Todas as chaves acima são opcionais. Sem o bloco `automation:`, o Worker usa os padrões `explore: ask`, `max_auto_fix: 1`, `close: telegram` e `resume_on_quota: true`; declare-o só para mudar esse comportamento. O `doctor --strict` valida tipo e valor das chaves presentes. Modelo completo em `templates/project.yaml`.
+
+O `ai-kit sync` nunca cria nem altera o `.ai/project.yaml`: ele só o lê.
+
+### 4.2 Migrar um projeto que já usa o ai-kit para a v2.3
+
+**Premissa:** o projeto não tem change aberta. Conclua ou aborte (`/abortar`) as changes em andamento antes de começar, porque o formato do `handoff.md` mudou.
+
+Não é preciso prompt nem `--adopt`. Os arquivos instalados pelo kit têm a marca `managed-by: ai-kit` e são sobrescritos pelo `sync` normal. O `--adopt` só muda o tratamento de arquivos **sem** essa marca e com conteúdo diferente do kit:
+
+- **Sem `--adopt`:** o arquivo é pulado e aparece como `[PULADO] ... use --adopt`. Isso mostra o que você personalizou.
+- **Com `--adopt`:** o arquivo é copiado para `.ai-kit-backup/` e substituído pela versão do kit.
+
+Marque `--adopt` só se aparecer `[PULADO]` e você quiser a versão do kit. O `--adopt` e o prompt da aba **Projeto Existente** do Studio são para projetos que nunca tiveram o ai-kit (seção 4).
+
+**Antes de tudo:**
+- Pare o Worker (`Ctrl+C` no `ai-kit worker start`).
+- Se o Studio estiver aberto, feche e rode `ai-kit studio` de novo, para carregar a versão nova.
+- No projeto, crie uma branch: `git checkout -b chore/ai-kit-2.3`.
+
+**Pelo Studio** (aba **Operações (CLI)**):
+1. Em **Diretório do Projeto**, informe o caminho do projeto. Deixe **Modo** e **Stacks** em branco, assim eles são lidos do `project.yaml`.
+2. Deixe `--prune` e `--strict` marcados e `--adopt` desmarcado.
+3. Clique em **⇄ Simular Sync (Dry-Run)** e revise o que aparece como `[PULADO]` e `[REMOVIDO]`.
+4. Clique em **⚡ Aplicar Sync** e depois em **▶ Rodar Doctor**.
+5. O Studio não tem a opção `--drift`. Para essa verificação, rode no terminal `ai-kit doctor --drift --target <projeto>`.
+
+**Pelo terminal** (equivalente):
+```powershell
+ai-kit sync --prune --dry-run --target .
+ai-kit sync --prune --target .
+ai-kit doctor --strict --target .
+ai-kit doctor --drift --target .
+```
+
+**Depois:**
+1. Se quiser mudar os padrões do Worker, adicione `automation:` (ou outra chave da seção 4.1) ao `.ai/project.yaml` e rode o doctor de novo.
+2. Confira se `.tmp/`, `.ai-kit-backup/` e `.worktrees/` estão no `.gitignore`.
+3. Revise o diff, faça o merge na `main` e religue o Worker com `ai-kit worker start`. Sem reiniciar, o daemon continua usando o roteador antigo.
 
 ---
 
