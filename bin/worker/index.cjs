@@ -192,6 +192,8 @@ function runStatus() {
   console.log("");
 }
 
+const ADMIN_TOKEN_PATH = path.join(WORKER_HOME, "admin.token");
+
 function postAdminApprove(url, token, projectId) {
   return new Promise((resolve, reject) => {
     const body = JSON.stringify({ projectId });
@@ -203,7 +205,7 @@ function postAdminApprove(url, token, projectId) {
         headers: {
           "Content-Type": "application/json",
           "Content-Length": Buffer.byteLength(body),
-          "X-Worker-Token": token
+          "X-Admin-Token": token
         },
         timeout: 5000
       },
@@ -238,10 +240,12 @@ async function runApprovePc(args) {
   }
 
   let discovery = null;
+  let adminToken = "";
   try { discovery = JSON.parse(fs.readFileSync(RUNTIME_DISCOVERY_PATH, "utf8")); } catch (_) {}
-  if (discovery && discovery.pid && isPidAlive(discovery.pid) && discovery.url && discovery.token) {
+  try { adminToken = fs.readFileSync(ADMIN_TOKEN_PATH, "utf8").trim(); } catch (_) {}
+  if (discovery && discovery.pid && isPidAlive(discovery.pid) && discovery.url && adminToken) {
     try {
-      const r = await postAdminApprove(discovery.url, discovery.token, slug);
+      const r = await postAdminApprove(discovery.url, adminToken, slug);
       if (r.ok) {
         console.log(`[OK] ${r.message}`);
         return;
@@ -380,6 +384,9 @@ async function runStart() {
   });
 
   const bridgeInfo = await hookServer.start();
+  try {
+    fs.writeFileSync(ADMIN_TOKEN_PATH, bridgeInfo.adminToken, { encoding: "utf8", mode: 0o600 });
+  } catch (_) {}
 
   // Grava ponteiro efêmero de descoberta para Modo Espelho Passivo (VS Code -> Telegram)
   const projectsMap = {};

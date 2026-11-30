@@ -133,7 +133,11 @@ function auditBoundary(worktreePath, stage) {
 
 // A-23: snapshot sha1 dos arquivos modificados/novos para detectar edição indevida na homologação.
 function snapshotWorkingFiles(cwd) {
-  const out = runGit(["ls-files", "-m", "-o", "--exclude-standard"], cwd, true) || "";
+  // Inclui alterações já no índice (diff contra HEAD), não só working tree/untracked.
+  const out = [
+    runGit(["ls-files", "-m", "-o", "--exclude-standard"], cwd, true),
+    runGit(["diff", "--name-only", "HEAD"], cwd, true)
+  ].filter(Boolean).join("\n");
   const snap = {};
   for (const rel of out.split(/\r?\n/).filter(Boolean)) {
     const norm = rel.replace(/\\/g, "/");
@@ -144,6 +148,10 @@ function snapshotWorkingFiles(cwd) {
     }
   }
   return snap;
+}
+
+function gitHead(cwd) {
+  return runGit(["rev-parse", "HEAD"], cwd, true) || "-";
 }
 
 function auditHomologarSnapshot(before, after, changeName) {
@@ -551,6 +559,7 @@ module.exports = {
   ensureWorktree,
   auditBoundary,
   snapshotWorkingFiles,
+  gitHead,
   auditHomologarSnapshot,
   parseProposalRisk,
   parseReviewReport,

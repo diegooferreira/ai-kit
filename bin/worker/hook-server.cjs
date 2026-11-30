@@ -9,6 +9,8 @@ class HookBridgeServer {
     this.host = opts.host || "127.0.0.1";
     this.port = Number(opts.port) || 4790;
     this.token = crypto.randomBytes(24).toString("hex");
+    // Token administrativo separado: nunca vai para o ambiente das CLIs (só em arquivo lido pela CLI do PC).
+    this.adminToken = crypto.randomBytes(24).toString("hex");
     this.permissionTimeoutMs = (Number(opts.permissionTimeoutMin) || 15) * 60 * 1000;
     this.onEvent = opts.onEvent || (() => {});
     this.onMirrorEvent = opts.onMirrorEvent || (() => {});
@@ -29,7 +31,7 @@ class HookBridgeServer {
       this.server.listen(this.port, this.host, () => {
         const addr = this.server.address();
         this.port = addr.port;
-        resolve({ url: this.url, token: this.token });
+        resolve({ url: this.url, token: this.token, adminToken: this.adminToken });
       });
     });
   }
@@ -64,8 +66,9 @@ class HookBridgeServer {
       return;
     }
 
-    const auth = req.headers["x-worker-token"];
-    if (auth !== this.token) {
+    const isAdmin = typeof req.url === "string" && req.url.startsWith("/admin/");
+    const auth = isAdmin ? req.headers["x-admin-token"] : req.headers["x-worker-token"];
+    if (auth !== (isAdmin ? this.adminToken : this.token)) {
       res.writeHead(403, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Token inválido." }));
       return;

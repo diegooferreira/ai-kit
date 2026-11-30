@@ -20,6 +20,7 @@ const {
   ensureWorktree,
   auditBoundary,
   snapshotWorkingFiles,
+  gitHead,
   auditHomologarSnapshot,
   parseProposalRisk,
   parseReviewReport,
@@ -1408,9 +1409,15 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
     try { return patchHandoffFrontmatter(this.handoffPath(run), patch); } catch (_) { return false; }
   }
 
+  effectiveRisk(fm, run) {
+    const rank = { low: 0, medium: 1, high: 2 };
+    const cands = [fm && fm.risk, run.risk].map((x) => String(x || "").toLowerCase()).filter((x) => x in rank);
+    return cands.sort((a, b) => rank[b] - rank[a])[0] || "medium";
+  }
+
+  // Config de automação lida do checkout principal: o worktree é editável pelo agente.
   automationFor(proj) {
-    const run = this.getRun(proj.id);
-    const base = run.worktreePath && fs.existsSync(run.worktreePath) ? run.worktreePath : proj.path;
+    const base = proj.path;
     try {
       return normalizeAutomation(parseProjectYaml(path.join(base, ".ai", "project.yaml")).automation);
     } catch (_) {
@@ -1476,7 +1483,13 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       this.patchHandoff(run, { attempts: { ...fm.attempts, apply_fix: fm.attempts.apply_fix + 1 } });
     }
     if (d.stage === "04-aplicar") run.qaFailed = false;
+    if (d.stage === "02-propor") {
+      // Proposta nova/alterada invalida qualquer aprovação anterior.
+      run.approvedBy = null;
+      run.pcApprovedHighRisk = false;
+    }
     const snapBefore = d.stage === "05-homologar" ? snapshotWorkingFiles(run.worktreePath) : null;
+    const headBefore = d.stage === "05-homologar" ? gitHead(run.worktreePath) : null;
 
     const res = await this.runStage(proj, d, extraLine);
     if (!res) return false;
@@ -1546,6 +1559,9 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
 
     if (d.stage === "05-homologar") {
       const audit = auditHomologarSnapshot(snapBefore, snapshotWorkingFiles(run.worktreePath), run.changeName);
+      const headAfter = gitHead(run.worktreePath);
+      if (headBefore !== headAfter) audit.violations.push(`HEAD mudou (${headBefore} → ${headAfter})`);
+      audit.ok = audit.violations.length === 0;
       if (!audit.ok) {
         run.qaFailed = false;
         await this.blocked(
@@ -1603,7 +1619,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       }
 
       if (d.action === "gate") {
-        const risk = (fm && fm.risk) || run.risk;
+        const risk = this.effectiveRisk(fm, run);
         if (d.gate === "approval" && risk === "high" && run.pcApprovedHighRisk) {
           this.approveChange(proj, "pc");
           continue;
@@ -1618,7 +1634,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
 
   async presentGate(proj, d, fm) {
     const run = this.getRun(proj.id);
-    const risk = ((fm && fm.risk) || run.risk || "medium").toLowerCase();
+    const risk = this.effectiveRisk(fm, run);
 
     if (d.gate === "explore") {
       run.status = "WAITING_USER_INPUT";
@@ -1712,6 +1728,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       status: "PRONTO",
       next: { stage: "04-aplicar", ia: "claude", skill: "aplicar-change" }
     });
+    run.approvedBy = who;
     run.lastSummary = `Proposta aprovada (${who}).`;
     this.persist();
   }
@@ -1750,7 +1767,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
   async humansValidated(proj) {
     const run = this.getRun(proj.id);
     const fm = this.readFm(run);
-    const risk = ((fm && fm.risk) || run.risk || "medium").toLowerCase();
+    const risk = this.effectiveRisk(fm, run);
     this.patchHandoff(run, { status: "HOMOLOGADO", gate: "none" });
     const auto = this.automationFor(proj);
     if (auto.close === "telegram" && risk !== "high") {
@@ -1786,7 +1803,10 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
     run.changeName = changeName;
     run.worktreePath = wt.worktreePath;
     run.branchName = wt.branchName;
-    if (!wt.reused) run.pcApprovedHighRisk = false;
+    if (!wt.reused) {
+      run.pcApprovedHighRisk = false;
+      run.approvedBy = null;
+    }
     run.blockers = null;
     run.qaFailed = false;
     this.persist();

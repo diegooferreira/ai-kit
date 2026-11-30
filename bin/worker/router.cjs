@@ -144,7 +144,9 @@ function decideNext(handoff, automationRaw, runState) {
 
   const status = handoff.status;
   const attempts = handoff.attempts || { propose_fix: 0, apply_fix: 0 };
-  const risk = handoff.risk || r.risk || "medium";
+  // Risco só sobe: vale o maior entre o handoff (gravável pelo agente) e o estado do worker.
+  const rank = { low: 0, medium: 1, high: 2 };
+  const risk = [handoff.risk, r.risk].filter((x) => x in rank).sort((a, b) => rank[b] - rank[a])[0] || "medium";
   const humanGate = handoff.gate === "human";
 
   if (stage === "05-homologar" && status === "BLOQUEADA" && r.qaFailed) {
@@ -169,7 +171,8 @@ function decideNext(handoff, automationRaw, runState) {
 
   if (stage === "03-revisar") {
     if (status !== "PRONTO" && status !== "AGUARDANDO_HUMANO") return stop(`revisão não pronta (${status})`);
-    const approved = handoff.approved || "no";
+    // Aprovação vem do estado do worker (state.json), nunca do handoff.
+    const approved = r.approvedBy || "no";
     if (approved === "pc" || (approved === "telegram" && risk !== "high")) {
       return run("04-aplicar", "claude", "aplicar-change");
     }
