@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 "use strict";
 
-const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
@@ -42,7 +41,11 @@ function normalizeSlug(raw) {
 }
 
 function buildChangeName(slugInput) {
-  return normalizeSlug(slugInput);
+  const clean = normalizeSlug(slugInput);
+  if (/^\d{4}-\d{2}-\d{2}-/.test(clean)) return clean;
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${clean}`;
 }
 
 function listDirtyFiles(cwd) {
@@ -129,40 +132,6 @@ function auditBoundary(worktreePath, stage) {
     return { ok: violations.length === 0, violations, dirty };
   }
   return { ok: true, violations: [], dirty };
-}
-
-// A-23: snapshot sha1 dos arquivos modificados/novos para detectar edição indevida na homologação.
-function snapshotWorkingFiles(cwd) {
-  // Inclui alterações já no índice (diff contra HEAD), não só working tree/untracked.
-  const out = [
-    runGit(["ls-files", "-m", "-o", "--exclude-standard"], cwd, true),
-    runGit(["diff", "--name-only", "HEAD"], cwd, true)
-  ].filter(Boolean).join("\n");
-  const snap = {};
-  for (const rel of out.split(/\r?\n/).filter(Boolean)) {
-    const norm = rel.replace(/\\/g, "/");
-    try {
-      snap[norm] = crypto.createHash("sha1").update(fs.readFileSync(path.join(cwd, norm))).digest("hex");
-    } catch (_) {
-      snap[norm] = "-";
-    }
-  }
-  return snap;
-}
-
-function gitHead(cwd) {
-  return runGit(["rev-parse", "HEAD"], cwd, true) || "-";
-}
-
-function auditHomologarSnapshot(before, after, changeName) {
-  const escaped = String(changeName || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const changeFile = new RegExp(`^openspec/changes/${escaped}/(roteiro-teste|handoff|entrega|tasks)\\.md$`);
-  const allowed = (f) => f.startsWith(".tmp/") || (Boolean(changeName) && changeFile.test(f));
-  const violations = [];
-  for (const f of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    if (before[f] !== after[f] && !allowed(f)) violations.push(f);
-  }
-  return { ok: violations.length === 0, violations };
 }
 
 function parseProposalRisk(worktreePath, changeName) {
@@ -558,9 +527,6 @@ module.exports = {
   parseTasksProgress,
   ensureWorktree,
   auditBoundary,
-  snapshotWorkingFiles,
-  gitHead,
-  auditHomologarSnapshot,
   parseProposalRisk,
   parseReviewReport,
   readHandoffSnippet,

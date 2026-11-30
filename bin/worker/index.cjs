@@ -7,7 +7,6 @@ const readline = require("readline");
 const { execFileSync } = require("child_process");
 const {
   CONFIG_PATH,
-  WORKER_HOME,
   STATE_PATH,
   loadConfig,
   saveConfig,
@@ -192,42 +191,7 @@ function runStatus() {
   console.log("");
 }
 
-const ADMIN_TOKEN_PATH = path.join(WORKER_HOME, "admin.token");
-
-function postAdminApprove(url, token, projectId) {
-  return new Promise((resolve, reject) => {
-    const body = JSON.stringify({ projectId });
-    const target = new URL("/admin/approve", url);
-    const req = require("http").request(
-      target,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Content-Length": Buffer.byteLength(body),
-          "X-Admin-Token": token
-        },
-        timeout: 5000
-      },
-      (res) => {
-        let raw = "";
-        res.on("data", (c) => { raw += c; });
-        res.on("end", () => {
-          let parsed = {};
-          try { parsed = JSON.parse(raw); } catch (_) {}
-          resolve({ status: res.statusCode, ...parsed });
-        });
-      }
-    );
-    req.on("timeout", () => req.destroy(new Error("timeout")));
-    req.on("error", reject);
-    req.end(body);
-  });
-}
-
-// O daemon é o único escritor de state.json: a CLI só pede aprovação via HTTP
-// ou, com o daemon parado, deixa um arquivo em approvals/ consumido no `start`.
-async function runApprovePc(args) {
+function runApprovePc(args) {
   const slug = slugifyProject(args[0]);
   if (!slug) {
     console.error("Uso: ai-kit worker approve <slug-do-projeto>");
@@ -238,34 +202,20 @@ async function runApprovePc(args) {
     console.error(`Projeto "${slug}" não cadastrado em ${CONFIG_PATH}.`);
     process.exit(1);
   }
-
-  let discovery = null;
-  let adminToken = "";
-  try { discovery = JSON.parse(fs.readFileSync(RUNTIME_DISCOVERY_PATH, "utf8")); } catch (_) {}
-  try { adminToken = fs.readFileSync(ADMIN_TOKEN_PATH, "utf8").trim(); } catch (_) {}
-  if (discovery && discovery.pid && isPidAlive(discovery.pid) && discovery.url && adminToken) {
-    try {
-      const r = await postAdminApprove(discovery.url, adminToken, slug);
-      if (r.ok) {
-        console.log(`[OK] ${r.message}`);
-        return;
-      }
-      console.error(`[ERRO] ${r.message || `HTTP ${r.status}`}`);
-      process.exit(1);
-    } catch (err) {
-      console.warn(`[WARN] Daemon não respondeu (${err.message}); gravando aprovação pendente.`);
-    }
+  const state = loadState();
+  const run = state.runs[slug];
+  if (!run || !run.changeName) {
+    console.error(`Nenhuma change ativa encontrada para "${slug}".`);
+    process.exit(1);
   }
-
-  const dir = path.join(WORKER_HOME, "approvals");
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, `${slug}.json`),
-    JSON.stringify({ projectId: slug, approvedAt: new Date().toISOString() }, null, 2) + "\n",
-    "utf8"
-  );
-  console.log(`[OK] Worker parado: aprovação de "${slug}" gravada em ${dir}.`);
-  console.log("Ela será aplicada quando você rodar `ai-kit worker start`.");
+  run.pcApprovedHighRisk = true;
+  if (run.status === "WAITING_PC_APPROVAL") {
+    run.status = "WAITING_APPROVAL";
+    run.lastSummary = "Risco HIGH revisado e aprovado no PC — pronto para /retomar no Telegram.";
+  }
+  saveState(state);
+  console.log(`[OK] Change "${run.changeName}" (${slug}) liberada pelo PC.`);
+  console.log("Agora você pode enviar /retomar no tópico do Telegram (com o worker rodando) para iniciar a implementação.");
 }
 
 function checkBin(bin, args = ["--version"]) {
@@ -379,14 +329,10 @@ async function runStart() {
     permissionTimeoutMin: cfg.defaults.permissionTimeoutMin,
     onEvent: (ev) => orchestrator && orchestrator.handleHookTelemetry(ev),
     onMirrorEvent: (ev) => orchestrator && orchestrator.handleMirrorEvent(ev),
-    onPermissionRequest: (reqId, ev) => orchestrator && orchestrator.handlePermissionRequest(reqId, ev),
-    onAdminApprove: (projectId) => orchestrator ? orchestrator.approveFromPc(projectId) : { ok: false, message: "Worker iniciando." }
+    onPermissionRequest: (reqId, ev) => orchestrator && orchestrator.handlePermissionRequest(reqId, ev)
   });
 
   const bridgeInfo = await hookServer.start();
-  try {
-    fs.writeFileSync(ADMIN_TOKEN_PATH, bridgeInfo.adminToken, { encoding: "utf8", mode: 0o600 });
-  } catch (_) {}
 
   // Grava ponteiro efêmero de descoberta para Modo Espelho Passivo (VS Code -> Telegram)
   const projectsMap = {};
