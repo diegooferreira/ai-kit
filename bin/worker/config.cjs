@@ -11,6 +11,7 @@ const WORKER_HOME = process.env.AI_KIT_WORKER_HOME || path.join(KIT_ROOT, ".work
 const CONFIG_PATH = path.join(WORKER_HOME, "config.json");
 const STATE_PATH = path.join(WORKER_HOME, "state.json");
 const EVENTS_LOG = path.join(WORKER_HOME, "events.ndjson");
+const APPROVALS_DIR = path.join(WORKER_HOME, "approvals");
 const RUNTIME_DISCOVERY_PATH = path.join(os.homedir(), ".ai-kit-worker-runtime.json");
 
 const DEFAULT_CONFIG = {
@@ -191,6 +192,7 @@ module.exports = {
   CONFIG_PATH,
   STATE_PATH,
   EVENTS_LOG,
+  APPROVALS_DIR,
   RUNTIME_DISCOVERY_PATH,
   DEFAULT_CONFIG,
   loadConfig,

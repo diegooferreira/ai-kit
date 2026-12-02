@@ -1,6 +1,6 @@
 ---
 name: openspec-propose
-description: Gera os artefatos OpenSpec (proposal.md com frontmatter de risco, design.md com critérios travados, delta specs/ e tasks.md em Blocos Atômicos) e executa a revisão arquitetural read-only antes de pedir aprovação.
+description: Gera os artefatos OpenSpec (proposal.md com frontmatter de risco, design.md com critérios travados, delta specs/ e tasks.md em Blocos Atômicos) e dispara a revisão (`revisar-proposta`) em subagente de contexto limpo.
 managed-by: ai-kit
 tier_ideal: T1_ARQUITETO
 esforco_ideal: high
@@ -38,16 +38,11 @@ fallback_cota: T2_CONSTRUTOR
 
 5. Se a change estiver listada em `paths.plan`, atualize o status dela para `Em andamento`.
 
-## Revisão Automática (Read-Only)
-Logo após gravar os entregáveis, **não peça aprovação ainda**:
-1. Execute `revisar-proposta` sobre `<change>`:
-   - Se o runtime suportar subagente isolado, delegue a um subagente de contexto limpo.
-   - Caso contrário, faça leitura fria dos arquivos gravados seguindo estritamente o checklist de `revisar-proposta` (incluindo `openspec validate <change> --strict`).
-2. **Nunca edite `proposal.md`, `design.md`, `specs/` ou `tasks.md` durante a revisão.**
-3. Salve o relatório em `openspec/changes/<change>/revisao-proposta.md`.
-4. Atualize `openspec/changes/<change>/handoff.md` (< 40 linhas) com:
-   - Status: `AGUARDANDO_APROVACAO`
-   - `Risk: <low|medium|high>`
-   - Resumo da revisão (`X bloqueantes, Y importantes, Z sugestões | validate: OK/FALHOU`)
-   - Próximo passo: decisão humana (ajustar apontamentos via `openspec-update-change` ou aprovar para `/aplicar-change <change>`).
-5. Apresente ao usuário um resumo curto da proposta seguido do relatório completo da revisão e aguarde decisão.
+## Encerramento — revisão em subagente limpo (sempre)
+Vale para qualquer canal (CLI, IDE ou worker/Telegram).
+
+1. **Checkpoint:** atualize `openspec/changes/<change>/handoff.md` conforme `templates/handoff.md`: `stage: 02-propor`, `status: PRONTO`, `gate: none`, `risk` da proposta, `next: { stage: 03-revisar, ia: agy, skill: revisar-proposta }`.
+2. **Revisão:** lance **1 subagente com contexto limpo** (sem o histórico desta sessão) com o contrato:
+   > "Execute a skill `.agent/skills/revisar-proposta/SKILL.md` para a change `<change>`. Você não escreveu esta proposta: avalie só o que está em disco. Não altere `proposal.md`, `design.md`, `specs/` nem `tasks.md`. Grave `revisao-proposta.md` e atualize `handoff.md` conforme a skill. Nunca lance subagentes. Retorne o relatório completo."
+3. **Não revise nem corrija nada nesta sessão.** Apresente ao usuário o relatório devolvido (Bloqueante / Importante / Sugestão) e encerre: aplicar ajustes (`openspec-update-change` com os itens escolhidos) ou aprovar é decisão humana.
+4. **Sem suporte a subagente no ambiente:** pare no checkpoint do passo 1 e avise o usuário para rodar `revisar-proposta` em uma sessão nova (o worker faz isso sozinho ao ler o handoff).

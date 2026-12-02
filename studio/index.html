@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI-Kit Studio v2.2.5 — Gestão, Guardrails, Playbooks & Worker</title>
+  <title>AI-Kit Studio — Gestão, Guardrails, Playbooks & Worker</title>
   <style>
     :root {
       --bg: #0b0e14;
@@ -687,7 +687,7 @@
           <div class="brand-dot">AK</div>
           <span>AI-Kit Studio</span>
         </div>
-        <span class="version-pill" id="kit-version">v2.2.5</span>
+        <span class="version-pill" id="kit-version">v…</span>
       </div>
 
       <nav class="nav">
@@ -715,7 +715,7 @@
         </button>
         <button class="nav-btn" data-tab="worker">
           <span class="nav-left"><span>✈</span> Worker Telegram</span>
-          <span class="nav-count">v2.2.5</span>
+          <span class="nav-count">Bot</span>
         </button>
       </nav>
 
@@ -745,7 +745,7 @@
           <div class="grid-2">
             <div class="card">
               <div class="card-header">
-                <h2>Blindagens Anti-Vibe-Coding (v2.2.5)</h2>
+                <h2>Blindagens Anti-Vibe-Coding</h2>
                 <span class="badge badge-ok" id="guardrails-badge">—</span>
               </div>
               <div class="guard-list" id="guard-list"></div>
@@ -866,6 +866,24 @@
               <button class="btn" onclick="runOps('sync', false)">⚡ Aplicar Sync</button>
               <div id="ops-recent" style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto;"></div>
             </div>
+          </div>
+
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-header">
+              <h2>Trocar o Modo de IA (via IA)</h2>
+              <span class="badge badge-info">Cole o prompt na IA, na raiz do projeto</span>
+            </div>
+            <div class="form-grid">
+              <div>
+                <label class="field-label">Modo de destino</label>
+                <select id="sw-mode" onchange="renderModeSwitch()">
+                  <option value="claude">claude (solo)</option>
+                  <option value="gemini">gemini (solo)</option>
+                  <option value="multi-ia">multi-ia</option>
+                </select>
+              </div>
+            </div>
+            <div id="sw-output"></div>
           </div>
 
           <div id="ops-telemetry-cards" style="display:none;margin-bottom:16px;"></div>
@@ -1060,7 +1078,7 @@
       ops: ["Operações em Projetos (Doctor · Telemetria · Sync)", "Execute validações e sincronizações direto em qualquer repositório local sem decorar flags."],
       greenfield: ["Playbook: Projeto Novo (Greenfield)", "Comandos, templates prontos (.ai/project.yaml, AGENTS.md, CLAUDE.md) e prompts de início seguro."],
       brownfield: ["Playbook: Projeto Existente (Brownfield)", "Migração em 6 passos com --adopt em branch dedicada, mapeamento de domínio e zero quebra de código."],
-      worker: ["Worker Local + Controle via Telegram (v2.2.5)", "Setup do Supergrupo com Tópicos, comandos PowerShell, aprovação de risco HIGH no PC e referência mobile."]
+      worker: ["Worker Local + Controle via Telegram","Setup do Supergrupo com Tópicos, comandos PowerShell, aprovação de risco HIGH no PC e referência mobile."]
     };
 
     function toast(msg, kind = "ok") {
@@ -1119,6 +1137,7 @@
       renderStackSelectors();
       renderGreenfield();
       renderBrownfield();
+      renderModeSwitch();
       renderWorkerGuide();
 
       if (keepSelected && state.selectedPath) {
@@ -1313,7 +1332,7 @@
       const content = document.getElementById("editor-textarea").value;
       const res = await fetch("/api/file", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Studio-Token": window.STUDIO_TOKEN },
         body: JSON.stringify({ path: state.selectedPath, content })
       });
       const data = await res.json();
@@ -1334,7 +1353,7 @@
     async function deleteCurrentFile() {
       if (!state.selectedPath) return;
       if (!confirm(`Excluir permanentemente "${state.selectedPath}" do AI-Kit?`)) return;
-      const res = await fetch(`/api/item?path=${encodeURIComponent(state.selectedPath)}`, { method: "DELETE" });
+      const res = await fetch(`/api/item?path=${encodeURIComponent(state.selectedPath)}`, { method: "DELETE", headers: { "X-Studio-Token": window.STUDIO_TOKEN } });
       const data = await res.json();
       if (!res.ok) {
         toast(data.error || "Não foi possível excluir.", "err");
@@ -1379,7 +1398,7 @@
       }
       const res = await fetch("/api/item", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Studio-Token": window.STUDIO_TOKEN },
         body: JSON.stringify(payload)
       });
       const data = await res.json();
@@ -1449,7 +1468,7 @@
 
       const res = await fetch("/api/cli", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Studio-Token": window.STUDIO_TOKEN },
         body: JSON.stringify(body)
       });
       const data = await res.json();
@@ -1538,73 +1557,8 @@
       `;
     }
 
-    function buildProjectYaml(name, mode, stacksArr, buildCmd, testCmd, lintCmd) {
-      const stacksYaml = stacksArr.length ? stacksArr.map((s) => `  - ${s}`).join("\n") : "  # core-only";
-      return `project:
-  name: "${name}"
-
-ai:
-  mode: ${mode}
-
-stacks:
-${stacksYaml}
-
-paths:
-  application_map: APPLICATION_MAP.md
-  plan: docs/plano.md
-  queue_dir: docs/fila
-  decisions: docs/decisoes.md
-  technical_memory: docs/memoria-tecnica.md
-  open_questions: docs/pendencias.md
-  business_rules: docs/regras-de-negocio.md
-  domain_rules_dir: .claude/rules/dominio
-  qa_sandbox: .tmp/homologacao
-
-commands:
-  build: "${buildCmd}"
-  test: "${testCmd}"${lintCmd ? `\n  lint: "${lintCmd}"` : ""}
-  sanity_build: "${buildCmd}"
-
-limits:
-  max_parallel_subagents: 2
-`;
-    }
-
-    function buildModelosMd() {
-      return `# Matriz de Modelos (Preflight AI-Kit)
-
-| Tier | Papel | Modelos Recomendados |
-|---|---|---|
-| \`T1_ARQUITETO\` | Explorar, propor, revisar proposta (\`fallback_cota: none\`), auditar segurança | Claude Opus / Gemini Pro (raciocínio alto) |
-| \`T2_CONSTRUTOR\` | Implementar bloco, revisar código/UI, homologar, retomar | Claude Sonnet / Gemini Pro |
-| \`T3_OPERADOR\` | \`rodar-testes\`, \`concluir-change\`, \`openspec-archive-change\` | Claude Haiku / Gemini Flash |
-`;
-    }
-
-    function buildAgentsMd(name, mode) {
-      return `# ${name} — Contrato Multi-IA (OpenSpec SDD)
-
-- **Fonte única de configuração:** \`.ai/project.yaml\` (comandos, stacks, caminhos e limites).
-- **Modo de IA:** \`${mode}\`.
-- **Mapa da aplicação:** \`APPLICATION_MAP.md\` (consulte antes de buscar arquivos no disco).
-- **Memória técnica e ADRs:** \`docs/memoria-tecnica.md\` e \`docs/decisoes.md\`.
-- **Fluxo obrigatório:** \`openspec-explore\` (se ambíguo) → \`openspec-propose\` (já roda \`revisar-proposta\`) → aprovação humana → \`/aplicar-change\` → \`homologar-change\` → revisão humana de diff → \`concluir-change\`.
-- **Anti-vibe-coding:** proibido editar código sem change aprovada, proibido enfraquecer testes ou arquivar sem \`ai-kit telemetry\` + revisão humana.
-`;
-    }
-
-    function buildClaudeMd(name) {
-      return `# ${name} — Executor (Claude Code)
-
-1. Leia \`.ai/project.yaml\` para comandos, suítes e caminhos.
-2. Siga \`AGENTS.md\` e as regras em \`.claude/rules/\` (\`geral/\`, \`stacks/\`, \`dominio/\`).
-3. Implemente changes aprovadas exclusivamente via \`/aplicar-change <change>\` (1 bloco por vez, subagente limpo).
-4. Nunca adicione \`2>&1\`, \`| tail\` ou \`| head\` em comandos de build/teste (quebra \`filtrar-saida-testes.cjs\`).
-5. Em caso de dúvida de negócio, design contraditório ou conflito de teste existente, pare como \`BLOQUEADO\`.
-`;
-    }
-
-    function renderGreenfield() {
+    let gfSeq = 0;
+    async function renderGreenfield() {
       const name = document.getElementById("gf-name").value.trim() || "Meu Projeto";
       const slug = document.getElementById("gf-slug").value.trim() || "meu-projeto";
       const mode = document.getElementById("gf-mode").value;
@@ -1613,6 +1567,16 @@ limits:
       const lintCmd = document.getElementById("gf-lint").value.trim();
       const stacks = Array.from(state.gfStacks).sort();
       const stacksArg = stacks.length ? stacks.join(",") : "core-only";
+
+      const seq = ++gfSeq;
+      const tplQuery = new URLSearchParams({ name, mode, stacks: stacks.join(","), build: buildCmd, test: testCmd, lint: lintCmd });
+      let tpl;
+      try {
+        tpl = await (await fetch(`/api/templates?${tplQuery}`)).json();
+      } catch (e) {
+        return;
+      }
+      if (seq !== gfSeq) return;
 
       const psCommands = `# 1. Criar repositório e estrutura base
 mkdir ${slug}
@@ -1665,7 +1629,7 @@ Contexto inicial do produto:
       const firstChangePrompt = `Vamos iniciar a Fatia 01 do projeto "${name}".
 Siga rigorosamente o fluxo OpenSpec SDD do ai-kit:
 - Se houver ambiguidade de regra de negócio ou decisão técnica aberta, rode primeiro \`openspec-explore\`.
-- Se o escopo já estiver fechado, rode \`openspec-propose\` (já incluindo frontmatter de \`risk\`, critérios de aceite travados em \`design.md\`, \`tasks.md\` em Blocos Atômicos e a revisão automática read-only \`revisar-proposta\`).
+- Se o escopo já estiver fechado, rode \`openspec-propose\` (já incluindo frontmatter de \`risk\`, critérios de aceite travados em \`design.md\`, \`tasks.md\` em Blocos Atômicos, e encerra com \`revisar-proposta\` em subagente de contexto limpo). Depois, escolha quais bloqueantes/importantes/sugestões aplicar via \`openspec-update-change\` (que revisa de novo) ou aprove.
 - Pare após entregar \`revisao-proposta.md\` aguardando minha aprovação explícita antes de ir para \`/aplicar-change\`.`;
 
       const dailyFlow = `# Fluxo Diário Seguro (Zero Vibe-Coding)
@@ -1678,12 +1642,69 @@ Siga rigorosamente o fluxo OpenSpec SDD do ai-kit:
 
       document.getElementById("gf-output").innerHTML = [
         codeCard(1, "Comandos PowerShell de Inicialização", "CLI", psCommands),
-        codeCard(2, "Arquivo: .ai/project.yaml", "Contrato central", buildProjectYaml(name, mode, stacks, buildCmd, testCmd, lintCmd)),
-        codeCard(3, "Arquivos Base: AGENTS.md & CLAUDE.md", "Raiz do repo", `===== AGENTS.md =====\n${buildAgentsMd(name, mode)}\n===== CLAUDE.md =====\n${buildClaudeMd(name)}\n===== .ai/modelos.md =====\n${buildModelosMd()}\n===== .gitignore (trecho obrigatório) =====\n${gitignore}`),
+        codeCard(2, "Arquivo: .ai/project.yaml", "Contrato central", tpl["project.yaml"]),
+        codeCard(3, "Arquivos Base: AGENTS.md & CLAUDE.md", "Raiz do repo", `===== AGENTS.md =====\n${tpl["AGENTS.md"]}\n===== CLAUDE.md =====\n${tpl["CLAUDE.md"]}\n===== .ai/modelos.md =====\n${tpl["modelos.md"]}\n===== .gitignore (trecho obrigatório) =====\n${gitignore}`),
         codeCard(4, "Prompt 1 — Bootstrap de Macro-Fundações", "Colar no Planejador (T1)", bootstrapPrompt),
         codeCard(5, "Prompt 2 — Disparar a 1ª Change", "Colar no Planejador (T1)", firstChangePrompt),
         codeCard(6, "Resumo do Ciclo Diário (Referência Rápida)", "SDD v2.1", dailyFlow)
       ].join("");
+    }
+
+    function renderModeSwitch() {
+      const mode = document.getElementById("sw-mode").value;
+      const multi = mode === "multi-ia";
+      const [keep, drop] = mode === "gemini" ? [".agent", ".claude"] : [".claude", ".agent"];
+      const scope = multi
+        ? "As duas IAs ficam. Descubra qual pasta (.claude/ ou .agent/) já existe: ela é a ORIGEM do conteúdo próprio do projeto, que a outra também precisa passar a ter."
+        : `Fica somente ${keep}/. A ORIGEM é ${drop}/, que vai deixar de existir: nada de útil que esteja lá pode se perder.`;
+
+      const inventory = `Inventarie TODO o conteúdo próprio do projeto, não só skills:
+- skills, rules (inclusive rules/dominio/), subagentes, workflows, templates, hooks, scripts e permissões em .claude/ e .agent/;
+- AGENTS.md, CLAUDE.md, GEMINI.md, .cursorrules, .github/copilot-instructions.md;
+- edições locais em arquivos "managed-by: ai-kit" (o sync sobrescreve e o --prune apaga);
+- referências à pasta ou à IA antiga em .ai/project.yaml (reviewers, paths), .ai/modelos.md, docs/ e openspec/config.yaml.`;
+
+      const mergeRules = `Regras da migração:
+- Entregue uma tabela com cada item encontrado e o destino: mover, adaptar, mesclar, já coberto pelo kit ou descartar (com o motivo). Nenhum item pode ficar sem linha.
+- Adapte frontmatter, caminhos e nomes de ferramentas ao formato da IA de destino. Se um recurso não tiver equivalente (hook, subagente, permissão), diga isso e proponha como preservar o comportamento.
+- Não edite arquivos "managed-by: ai-kit": customização vai para um arquivo próprio do projeto, sem esse marcador.
+- Não amplie permissões nem mude hooks sem me mostrar antes.
+- Se houver conflito entre duas versões, pergunte.
+- Não altere código da aplicação.`;
+
+      const finish = `Mostre a tabela e o git diff e PARE. Somente depois da minha aprovação:
+- rode "ai-kit sync --prune --dry-run --target ." e confira a lista de remoções contra a tabela;
+- rode "ai-kit sync --prune --target .";${multi ? "" : `
+- apague o que sobrou da configuração antiga e já foi migrado ou descartado na tabela;`}
+- rode "ai-kit doctor --strict --target ." e corrija o que for da migração;
+- resuma o que foi migrado, o que foi descartado e o que ficou pendente. Não faça commit nem merge sem eu pedir.`;
+
+      const switchPrompt = `Troque o modo de IA deste projeto para "${mode}". Conduza o processo inteiro: você roda os comandos do ai-kit e faz a parte de interpretação.
+${scope}
+
+1. Confira que não há alterações pendentes no git nem change aberta (se houver, pare e avise). Crie a branch chore/ai-mode-${mode}.
+2. Antes de qualquer sync, rode "ai-kit doctor --drift --target ." e anote as edições locais.
+3. ${inventory}
+Copie para .ai-kit-backup/ o que estiver fora do git.
+4. Ajuste ai.mode para ${mode} em .ai/project.yaml. Rode "ai-kit sync --dry-run --target ." e depois "ai-kit sync --target ." (SEM --prune nesta etapa, para os originais continuarem disponíveis).
+5. Migre o conteúdo próprio${multi ? " para as duas pastas" : ` para ${keep}/`}.
+${mergeRules}
+6. ${finish}`;
+
+      const repairPrompt = `Este projeto já passou de multi-ia para "${mode}" com uma versão antiga do ai-kit, sem aproveitar o conteúdo da outra IA. Recupere o que se perdeu e deixe o projeto de acordo com o ai-kit atual.
+Fica somente ${keep}/. A IA removida usava ${drop}/.
+
+1. Confira que não há alterações pendentes no git (se houver, pare e avise). Crie a branch chore/ajuste-mono-ia.
+2. Recupere a versão antiga SEM restaurá-la no projeto: use "git log --diff-filter=D --name-only -- ${drop} GEMINI.md CLAUDE.md" para achar os commits e "git show <commit>^:<arquivo>" para ler. Veja também .ai-kit-backup/, git stash list, outras branches e o que ainda existir em ${drop}/. Informe o que não for recuperável.
+3. ${inventory}
+4. Confirme ai.mode: ${mode} em .ai/project.yaml e rode "ai-kit doctor --drift --target .". Depois rode "ai-kit sync --target ." (SEM --prune nesta etapa), que passa a gerar em ${keep}/ as skills do kit que eram da outra IA.
+5. Compare o conteúdo antigo com o atual e migre para ${keep}/ só o que ainda faz sentido e não existe.
+${mergeRules}
+6. ${finish}`;
+
+      const cards = [codeCard(1, "Prompt — Trocar o modo de IA", "Colar na IA", switchPrompt)];
+      if (!multi) cards.push(codeCard(2, "Prompt — Ajustar projeto que já virou mono-IA", "Recupera o que se perdeu", repairPrompt));
+      document.getElementById("sw-output").innerHTML = cards.join("");
     }
 
     function renderBrownfield() {
@@ -1752,7 +1773,7 @@ ai-kit telemetry --target .
 5. Em Administradores -> promova o bot a Admin (com permissão de fixar mensagens).
 6. Crie um tópico #geral e um tópico por projeto (ex.: #${slug}).`;
 
-      const psSetup = `# 1. Atualize o projeto piloto para instalar o hook worker-bridge.cjs (v2.2.5)
+      const psSetup = `# 1. Sincronize o projeto piloto com a versão atual do kit (instala o hook worker-bridge.cjs)
 ai-kit sync --prune --target "${projPath}"
 ai-kit doctor --strict --target "${projPath}"
 
@@ -1772,7 +1793,8 @@ ai-kit worker start`;
 /fila                 -> Lista próximas fatias pendentes em docs/fila ou docs/plano.md
 /explorar <slug>      -> Roda openspec-explore (você responde em texto livre direto no tópico)
 /iniciar <slug>       -> Cria git worktree, roda openspec-propose + revisar-proposta e pausa para OK
-/homologar            -> Roda homologar-change + telemetria determinística -> estaciona em PRONTO_REVISAO
+/homologar            -> Roda homologar-change + telemetria -> estaciona em PARADO (Itens humanos a validar)
+[✅ Itens humanos validados] -> Registra HOMOLOGADO e dispara o fechamento (exceto risk: high)
 /telemetria           -> Roda ai-kit telemetry (Diff_Hash, Test_integrity, Sensitive_touched)
 /logs                 -> Últimas 25 linhas do agente ativo
 /pausar · /retomar · /abortar`;
@@ -1783,13 +1805,15 @@ ai-kit worker start`;
 ai-kit worker approve ${slug}
 # 3. Envie /retomar no tópico do Telegram para iniciar /aplicar-change + homologação
 
-# Quando o Telegram avisar "PRONTO PARA REVISÃO NO PC":
+# Fechamento no PC (risk: high ou automation.close: pc):
 # 1. Abra o worktree no VS Code e revise o git diff
-# 2. Rode concluir-change no PC (ele arquiva, commita, faz merge --no-ff na main, push e remove o worktree)`;
+# 2. Rode a skill concluir-change, que termina em:
+ai-kit close <change>
+#    (gates, archive, commit, merge --no-ff na main, push e remoção do worktree)`;
 
       document.getElementById("wk-output").innerHTML = [
         codeCard(1, "Preparação no Telegram (3 minutos)", "Supergrupo com Tópicos", tgSteps),
-        codeCard(2, "Comandos PowerShell — Sync v2.2.5 + Setup + Start", "PC Local", psSetup),
+        codeCard(2, "Comandos PowerShell — Sync + Setup + Start", "PC Local", psSetup),
         codeCard(3, "Comandos Diários no Celular", "Tópico #" + slug, mobileCommands),
         codeCard(4, "Aprovação Risco HIGH e Fechamento na main", "Exclusivo PC", pcHighAndClose)
       ].join("");

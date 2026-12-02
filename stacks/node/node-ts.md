@@ -1,8 +1,8 @@
 ---
 managed-by: ai-kit
 paths:
-  - "**/*.{ts,js,cjs,mjs}"
-  - "package.json"
+  - "{{roots.api}}/**/*.{ts,js,cjs,mjs}"
+  - "{{roots.api}}/package.json"
 ---
 
 # Stack Pack: Node.js + TypeScript

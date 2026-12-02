@@ -1,5 +1,5 @@
 // managed-by: ai-kit
-// Hook PreToolUse (Write|Edit|MultiEdit): protege .env, arquivos managed-by: ai-kit e frontmatter paths: em dominio/.
+// Hook PreToolUse (Write|Edit|MultiEdit|Bash): protege .env, arquivos managed-by: ai-kit, artefatos OpenSpec e frontmatter paths: em dominio/.
 "use strict";
 
 const fs = require("fs");
@@ -49,12 +49,77 @@ function extractTargets(payload) {
   }];
 }
 
+const ENV_TEMPLATE = /\.(example|sample|template)$/i;
+const ENV_FILE = /^\.env(\..+)?$/i;
+// Qualquer menção a .env* (inclui globs) fora de templates, em qualquer posição do comando
+const MENCAO_ENV = /(?:^|[\s"'=\/\\(`])(\.env(?:\.[\w.-]+|[*?])?)(?![\w])/gi;
+const ESCRITORES_ARGS = /^(tee|set-content|out-file|add-content)$/i;
+const PROTEGIDOS_OPENSPEC = [
+  /(^|\/)openspec\/specs(\/|$)/,
+  /(^|\/)openspec\/changes\/[^/]+\/proposal\.md$/,
+  /(^|\/)openspec\/changes\/[^/]+\/design\.md$/,
+  /(^|\/)openspec\/changes\/[^/]+\/specs(\/|$)/
+];
+
+function tokenizar(segmento) {
+  return (segmento.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((t) => t.replace(/^["']|["']$/g, ""));
+}
+
+function ehEnvSecreto(token) {
+  const base = path.basename(token.replace(/\\/g, "/"));
+  return ENV_FILE.test(base) && !ENV_TEMPLATE.test(base);
+}
+
+function ehProtegidoOpenspec(token) {
+  const n = token.replace(/\\/g, "/");
+  return PROTEGIDOS_OPENSPEC.some((re) => re.test(n));
+}
+
+function verificarBash(comando) {
+  for (const m of comando.matchAll(MENCAO_ENV)) {
+    if (!ENV_TEMPLATE.test(m[1])) deny(`[ai-kit] Comando bloqueado: referencia "${m[1]}". Segredos ficam fora da IA; use .env.example.`);
+  }
+
+  const segmentos = comando.split(/\|\||&&|;|\||\n/);
+  for (const seg of segmentos) {
+    const tokens = tokenizar(seg.trim());
+    if (tokens.length === 0) continue;
+    const idx = tokens.findIndex((t) => !/^\w+=/.test(t));
+    if (idx < 0) continue;
+    const cmd = tokens[idx].replace(/^.*[\\/]/, "");
+    const args = tokens.slice(idx + 1);
+
+    // Redirecionamentos (>, >>, 2>) para arquivos protegidos
+    for (const m of seg.matchAll(/(?:^|[\s\d])>>?\s*("[^"]+"|'[^']+'|[^\s;|&<>]+)/g)) {
+      const alvo = m[1].replace(/^["']|["']$/g, "");
+      if (alvo.startsWith("&")) continue;
+      if (ehProtegidoOpenspec(alvo)) deny(`[ai-kit] Escrita via redirecionamento bloqueada em "${alvo}" (artefato OpenSpec protegido).`);
+    }
+
+    let candidatos = [];
+    if (/^sed$/i.test(cmd) && args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith("--in-place"))) candidatos = args;
+    else if (ESCRITORES_ARGS.test(cmd)) candidatos = args;
+    else if (/^(cp|mv|copy|move|copy-item|move-item)$/i.test(cmd)) {
+      const posicionais = args.filter((a) => !a.startsWith("-"));
+      candidatos = posicionais.slice(-1);
+    }
+    const alvo = candidatos.find((a) => ehProtegidoOpenspec(a));
+    if (alvo) deny(`[ai-kit] Escrita bloqueada em "${alvo}" (artefato OpenSpec protegido). Use openspec-update-change.`);
+  }
+}
+
 function main() {
   const raw = readStdin();
   if (!raw.trim()) process.exit(0);
 
   let payload;
   try { payload = JSON.parse(raw); } catch (_) { process.exit(0); }
+
+  if (payload.tool_name === "Bash") {
+    const comando = payload?.tool_input?.command;
+    if (typeof comando === "string") verificarBash(comando);
+    process.exit(0);
+  }
 
   const insideCentralKit = isCentralAiKitRepo();
   const targets = extractTargets(payload);
@@ -73,7 +138,8 @@ function main() {
     if (!insideCentralKit && fs.existsSync(t.filePath)) {
       try {
         const current = fs.readFileSync(t.filePath, "utf8");
-        if (current.includes("managed-by: ai-kit") || current.includes('"_managedBy": "ai-kit"')) {
+        const cabecalho = current.slice(0, 400);
+        if (cabecalho.includes("managed-by: ai-kit") || cabecalho.includes('"_managedBy": "ai-kit"')) {
           deny(`[ai-kit] "${normalized}" e gerenciado pelo Core (managed-by: ai-kit). Edite no repositorio central ai-kit e rode "ai-kit sync".`);
         }
       } catch (_) {}

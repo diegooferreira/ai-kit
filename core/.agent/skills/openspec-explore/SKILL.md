@@ -26,4 +26,4 @@ fallback_cota: T2_CONSTRUTOR
    - Impactos técnicos (backend, banco/migrations, frontend, integrações, segurança/tenant)
    - Riscos, armadilhas de `paths.technical_memory` aplicáveis e pendências abertas
    - Veredito: pronto para `openspec-propose` ou bloqueado por dúvida.
-6. Atualize `openspec/changes/<change>/handoff.md` (< 40 linhas) com o estado `01 — Explorar`.
+6. Atualize `openspec/changes/<change>/handoff.md` conforme `templates/handoff.md`: `stage: 01-explorar`, `next: { stage: 02-propor, ia: agy, skill: openspec-propose }`; `gate: human` (`status: AGUARDANDO_HUMANO`) se houver dúvida bloqueante, senão `gate: none` e `status: PRONTO`.

@@ -1,10 +1,10 @@
 ---
 managed-by: ai-kit
 paths:
-  - "**/*.{tsx,jsx}"
-  - "**/src/{features,shared,components,hooks,services,pages,lib,types}/**/*.{ts,js}"
-  - "**/src/**/*.{css,scss}"
-  - "**/tests/**/*.{ts,tsx}"
+  - "{{roots.web}}/**/*.{tsx,jsx}"
+  - "{{roots.web}}/src/{features,shared,components,hooks,services,pages,lib,types}/**/*.{ts,js}"
+  - "{{roots.web}}/src/**/*.{css,scss}"
+  - "{{roots.web}}/tests/**/*.{ts,tsx}"
 ---
 
 # Stack Pack: React + TypeScript + Tailwind CSS

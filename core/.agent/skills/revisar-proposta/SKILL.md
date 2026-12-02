@@ -23,7 +23,13 @@ Lê a proposta como um arquiteto antes de qualquer linha de código existir: é 
 1. Leia os artefatos acima.
 2. Execute `openspec validate <change> --strict` no terminal.
 3. Aplique o checklist na ordem abaixo.
-4. Grave/atualize `openspec/changes/<change>/revisao-proposta.md` e devolva o relatório ao usuário. **Nunca sele `APROVADO PARA IMPLEMENTAÇÃO` sem confirmação explícita do usuário** (quando houver 0 bloqueantes e `validate` passar, apenas sinalize que está pronta para aprovação).
+4. Grave/atualize `openspec/changes/<change>/revisao-proposta.md` e devolva o relatório ao usuário. **Nunca sele `APROVADO PARA IMPLEMENTAÇÃO`** (aprovação é gravada só pelo worker/CLI).
+5. Atualize `handoff.md` conforme `templates/handoff.md`. **A revisão sempre para para decisão humana** (ajustes da proposta nunca são automáticos): `stage: 03-revisar`, `status: AGUARDANDO_HUMANO`, `gate: human` e
+   - com bloqueante (ou `validate` falhou): `next: { stage: 02-propor, ia: humano, skill: openspec-update-change }`;
+   - sem bloqueante: `next: { stage: 04-aplicar, ia: claude, skill: aplicar-change }`.
+   Nunca escreva `approved` nem `attempts`.
+
+Normalmente esta skill roda em subagente limpo lançado por `openspec-propose` ou `openspec-update-change`. Pode ser chamada direto numa sessão nova (reavaliação ou ambiente sem subagente).
 
 ## Checklist
 

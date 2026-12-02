@@ -2,16 +2,17 @@
 "use strict";
 
 const fs = require("fs");
+const http = require("http");
 const path = require("path");
 const readline = require("readline");
 const { execFileSync } = require("child_process");
 const {
   CONFIG_PATH,
   STATE_PATH,
+  APPROVALS_DIR,
   loadConfig,
   saveConfig,
   loadState,
-  saveState,
   maskToken,
   slugifyProject,
   RUNTIME_DISCOVERY_PATH,
@@ -191,7 +192,37 @@ function runStatus() {
   console.log("");
 }
 
-function runApprovePc(args) {
+function postAdminApprove(url, token, projectId) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify({ projectId });
+    const req = http.request(
+      `${url}/admin/approve`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(body),
+          "X-Worker-Token": token
+        },
+        timeout: 5000
+      },
+      (res) => {
+        let raw = "";
+        res.on("data", (c) => { raw += c; });
+        res.on("end", () => {
+          try { resolve(JSON.parse(raw)); } catch (_) { resolve({ ok: false, message: `Resposta inválida (HTTP ${res.statusCode}).` }); }
+        });
+      }
+    );
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+// O daemon é o único escritor de state.json: com ele rodando a aprovação vai por HTTP;
+// parado, fica em .worker-data/approvals/<proj>.json e é consumida no `start`.
+async function runApprovePc(args) {
   const slug = slugifyProject(args[0]);
   if (!slug) {
     console.error("Uso: ai-kit worker approve <slug-do-projeto>");
@@ -202,20 +233,35 @@ function runApprovePc(args) {
     console.error(`Projeto "${slug}" não cadastrado em ${CONFIG_PATH}.`);
     process.exit(1);
   }
-  const state = loadState();
-  const run = state.runs[slug];
+
+  let discovery = null;
+  try { discovery = JSON.parse(fs.readFileSync(RUNTIME_DISCOVERY_PATH, "utf8")); } catch (_) {}
+  if (discovery && discovery.pid && isPidAlive(discovery.pid) && discovery.url && discovery.token) {
+    try {
+      const r = await postAdminApprove(discovery.url, discovery.token, slug);
+      if (r.ok) {
+        console.log(`[OK] ${r.message}`);
+        return;
+      }
+      console.error(`[ERRO] ${r.message || "Worker recusou a aprovação."}`);
+      process.exit(1);
+    } catch (err) {
+      console.warn(`[WARN] Worker não respondeu (${err.message}); a aprovação ficará pendente para o próximo start.`);
+    }
+  }
+
+  const run = loadState().runs[slug];
   if (!run || !run.changeName) {
     console.error(`Nenhuma change ativa encontrada para "${slug}".`);
     process.exit(1);
   }
-  run.pcApprovedHighRisk = true;
-  if (run.status === "WAITING_PC_APPROVAL") {
-    run.status = "WAITING_APPROVAL";
-    run.lastSummary = "Risco HIGH revisado e aprovado no PC — pronto para /retomar no Telegram.";
-  }
-  saveState(state);
-  console.log(`[OK] Change "${run.changeName}" (${slug}) liberada pelo PC.`);
-  console.log("Agora você pode enviar /retomar no tópico do Telegram (com o worker rodando) para iniciar a implementação.");
+  fs.mkdirSync(APPROVALS_DIR, { recursive: true });
+  fs.writeFileSync(
+    path.join(APPROVALS_DIR, `${slug}.json`),
+    JSON.stringify({ projectId: slug, changeName: run.changeName, approvedAt: new Date().toISOString() }, null, 2) + "\n",
+    "utf8"
+  );
+  console.log(`[OK] Aprovação de "${run.changeName}" (${slug}) registrada; será aplicada quando o worker iniciar (ai-kit worker start).`);
 }
 
 function checkBin(bin, args = ["--version"]) {
@@ -329,7 +375,10 @@ async function runStart() {
     permissionTimeoutMin: cfg.defaults.permissionTimeoutMin,
     onEvent: (ev) => orchestrator && orchestrator.handleHookTelemetry(ev),
     onMirrorEvent: (ev) => orchestrator && orchestrator.handleMirrorEvent(ev),
-    onPermissionRequest: (reqId, ev) => orchestrator && orchestrator.handlePermissionRequest(reqId, ev)
+    onPermissionRequest: (reqId, ev) => orchestrator && orchestrator.handlePermissionRequest(reqId, ev),
+    onAdminApprove: async (projectId) => (orchestrator
+      ? orchestrator.approveFromPc(projectId)
+      : { ok: false, message: "Worker ainda iniciando; tente novamente." })
   });
 
   const bridgeInfo = await hookServer.start();
@@ -350,7 +399,7 @@ async function runStart() {
   orchestrator = new WorkerOrchestrator(cfg, tg, hookServer);
   await orchestrator.start();
 
-  console.log("\n=== AI-Kit Worker v2.2.5 Online (Modo Espelho VS Code ativo) ===");
+  console.log(`\n=== AI-Kit Worker v${require("../../package.json").version} Online (Modo Espelho VS Code ativo) ===`);
   console.log(`  Bot Telegram: @${me.username} (Long Polling ativo)`);
   console.log(`  Hook Bridge:  ${bridgeInfo.url} (protegido por token)`);
   console.log(`  Espelho:      ${RUNTIME_DISCOVERY_PATH}`);

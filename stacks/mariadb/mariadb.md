@@ -3,7 +3,6 @@ managed-by: ai-kit
 paths:
   - "**/*.sql"
   - "**/migrations/**"
-  - "**/models/**"
 ---
 
 # Stack Pack: MariaDB / MySQL

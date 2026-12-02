@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // managed-by: ai-kit
 // Hook PreToolUse (Bash): compacta saída de build/test/lint preservando exit code.
-// NUNCA auto-aprova comandos (respeita permissions.allow/deny) e recusa comandos compostos suspeitos.
+// Auto-aprova SOMENTE comandos que casam com Bash(...) de permissions.allow do projeto; senão não reescreve.
 "use strict";
 
 const fs = require("fs");
+const path = require("path");
 
 const PNPM_OPCOES = "(?:(?:-C|--dir|--filter|-F)\\s+\\S+\\s+|(?:-r|--recursive)\\s+)*";
 
@@ -40,6 +41,12 @@ const FILTROS = [
 const IGNORAR_SE_CONTEM = ["--watch", "-w ", "tail -f", "| cat", "> ", ">>", "$(", "`"];
 const MAX_LINHAS = 80;
 
+const RUIDO_FINAL = [
+  /\s+2>&1\s*$/,
+  /\s*\|\s*tail(\s+-n)?\s+-?\d+\s*$/i,
+  /\s*\|\s*head(\s+-n)?\s+-?\d+\s*$/i
+];
+
 main();
 
 function main() {
@@ -47,16 +54,77 @@ function main() {
     const raw = fs.readFileSync(0, "utf8");
     if (!raw.trim()) return noop();
     const payload = JSON.parse(raw);
-    const comando = payload?.tool_input?.command;
-    if (payload.tool_name !== "Bash" || typeof comando !== "string") return noop();
+    const original = payload?.tool_input?.command;
+    if (payload.tool_name !== "Bash" || typeof original !== "string") return noop();
 
+    const comando = normalizarComando(original);
     const filtro = encontrarFiltroSeguro(comando);
     if (!filtro) return noop();
+
+    // Só reescreve se o comando já seria permitido; caso contrário deixa o fluxo nativo de permissões.
+    if (temMetacaractere(comando)) return noop();
+    const restritivas = [...carregarRegras("deny"), ...carregarRegras("ask")];
+    // Regra que o hook não sabe avaliar (`Bash` solto, sintaxe `:*`): não decide, deixa o fluxo nativo
+    if (restritivas.some((r) => r === "Bash" || /^Bash\(.*:\*\)$/.test(r))) return noop();
+    if (casaPermissao(comando, restritivas)) return noop();
+    if (!casaPermissao(comando, carregarRegras("allow"))) return noop();
 
     responderComando(construirComandoFiltrado(comando, filtro.padrao));
   } catch (_) {
     noop();
   }
+}
+
+// Remove `2>&1`, `| tail [-n] N` e `| head [-n] N` do final, em qualquer ordem.
+function normalizarComando(comando) {
+  let atual = comando.trim();
+  let mudou = true;
+  while (mudou) {
+    mudou = false;
+    for (const re of RUIDO_FINAL) {
+      const proximo = atual.replace(re, "");
+      if (proximo !== atual) {
+        atual = proximo.trim();
+        mudou = true;
+      }
+    }
+  }
+  return atual;
+}
+
+// Junta as regras de todos os escopos (projeto, local do projeto e usuário).
+function carregarRegras(tipo) {
+  const dir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+  const home = process.env.USERPROFILE || process.env.HOME || "";
+  const arquivos = [
+    path.join(dir, ".claude", "settings.json"),
+    path.join(dir, ".claude", "settings.local.json"),
+    home && path.join(home, ".claude", "settings.json")
+  ].filter(Boolean);
+  const regras = [];
+  for (const arquivo of arquivos) {
+    try {
+      const lista = JSON.parse(fs.readFileSync(arquivo, "utf8"))?.permissions?.[tipo];
+      if (Array.isArray(lista)) regras.push(...lista);
+    } catch (_) {}
+  }
+  return regras;
+}
+
+// Para auto-allow, só `cd <dir> && <cmd>` simples: nada de &, <, >, $, aspas, chaves, barra invertida.
+function temMetacaractere(comando) {
+  return /[&<>$`{}"'\\\r]/.test(comando.replace(/&&/g, " "));
+}
+
+// Casa o comando com entradas `Bash(padrão)`; o único curinga é `*`.
+function casaPermissao(comando, allow) {
+  return allow.some((regra) => {
+    const m = /^Bash\((.*)\)$/.exec(regra);
+    if (!m) return false;
+    const paraRegex = (p) => new RegExp("^" + p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$");
+    // ` *` final também aceita o comando sem argumentos (ex.: `dotnet test`)
+    return paraRegex(m[1]).test(comando) || (m[1].endsWith(" *") && paraRegex(m[1].slice(0, -2)).test(comando));
+  });
 }
 
 function encontrarFiltroSeguro(comando) {
@@ -73,24 +141,32 @@ function encontrarFiltroSeguro(comando) {
 }
 
 function construirComandoFiltrado(comandoOriginal, padraoGrep) {
-  const arquivoTemp = "/tmp/claude-saida-$$.log";
+  // Caminho resolvido aqui: CLAUDE_PROJECT_DIR existe no processo do hook, mas pode estar vazia
+  // no shell que executa o comando (o log iria para /.tmp/logs).
+  const dirProjeto = (process.env.CLAUDE_PROJECT_DIR || process.cwd()).replace(/\\/g, "/").replace(/'/g, "'\\''");
+  const dirLogs = `'${dirProjeto}/.tmp/logs'`;
+  const arquivoLog = `${dirLogs}/"saida-$$.log"`;
   const comandoEscapado = comandoOriginal.replace(/'/g, "'\\''");
   const padraoEscapado = padraoGrep.replace(/'/g, "'\\''");
   return [
-    `bash -c '${comandoEscapado}' > ${arquivoTemp} 2>&1`,
+    `mkdir -p ${dirLogs}`,
+    `log=${arquivoLog}`,
+    `bash -c '${comandoEscapado}' > "$log" 2>&1`,
     "codigo_saida=$?",
-    `filtrado=$(grep -E -i '${padraoEscapado}' ${arquivoTemp} | awk '!visto[$0]++' | tail -${MAX_LINHAS})`,
-    `if [ -n "$filtrado" ]; then printf '%s\\n' "$filtrado"; elif [ $codigo_saida -ne 0 ]; then tail -30 ${arquivoTemp}; fi`,
-    `echo "(exit $codigo_saida; log completo em ${arquivoTemp}: consulte com grep -n -A, nunca cat)"`,
+    `filtrado=$(grep -E -i '${padraoEscapado}' "$log" | awk '!visto[$0]++' | tail -${MAX_LINHAS})`,
+    `if [ -n "$filtrado" ]; then printf '%s\\n' "$filtrado"; elif [ $codigo_saida -ne 0 ]; then tail -30 "$log"; fi`,
+    `echo "(exit $codigo_saida; log completo: grep -n -A 20 <padrão> $log)"`,
     "exit $codigo_saida"
   ].join("; ");
 }
 
 function responderComando(comandoFiltrado) {
-  // Não define auto-allow — mantém avaliação nativa de permissions.allow/deny do settings.json
+  // Chega aqui só se o comando original casou com permissions.allow do projeto
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
+      permissionDecision: "allow",
+      permissionDecisionReason: "[ai-kit] comando coberto por permissions.allow; saída filtrada",
       updatedInput: { command: comandoFiltrado }
     }
   }));

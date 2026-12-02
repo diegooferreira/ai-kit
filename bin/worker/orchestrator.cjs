@@ -6,6 +6,7 @@ const fs = require("fs");
 const path = require("path");
 const {
   WORKER_HOME,
+  APPROVALS_DIR,
   loadState,
   saveState,
   appendEvent,
@@ -19,6 +20,8 @@ const {
   buildChangeName,
   ensureWorktree,
   auditBoundary,
+  snapshotWorkingFiles,
+  auditHomologarSnapshot,
   parseProposalRisk,
   parseReviewReport,
   readHandoffSnippet,
@@ -36,6 +39,44 @@ const {
   buildAgyArgs,
   formatToolSummary
 } = require("./runner.cjs");
+const {
+  STAGES,
+  SKILLS,
+  readHandoffFrontmatter,
+  patchHandoffFrontmatter,
+  normalizeAutomation,
+  effectiveRisk,
+  decideNext
+} = require("./router.cjs");
+const { parseProjectYaml } = require("../ai-kit.cjs");
+
+const KIT_VERSION = (() => {
+  try { return require("../../package.json").version; } catch (_) { return "0.0.0"; }
+})();
+
+// Rótulos e esforço por ação do roteador
+const ACTIONS = {
+  explore: { label: "01-Explorar", agyStage: "explore", iaLabel: "Antigravity CLI (T1 · high)" },
+  propose: { label: "02-Propor", agyStage: "propose", iaLabel: "Antigravity CLI (T1 · high)" },
+  update: { label: "02-Propor (correção)", agyStage: "propose", iaLabel: "Antigravity CLI (T1 · high)" },
+  review: { label: "03-Revisar Proposta", agyStage: "review", iaLabel: "Antigravity CLI (T1 · sessão nova)" },
+  apply: { label: "04-Aplicar Change", agyStage: null, iaLabel: "Claude CLI (Sonnet · T2)" },
+  homologar: { label: "05-Homologar (QA)", agyStage: "homologar", iaLabel: "Antigravity CLI (T2 · QA)" },
+  close: { label: "06-Concluir", agyStage: "close", iaLabel: "Antigravity CLI (low)" }
+};
+
+function stepFor(skill) {
+  const s = SKILLS[skill];
+  return { action: s.action, stage: s.stage, ia: s.ia, skill };
+}
+
+// Aprovação (botão ou PC): o handoff libera o apply
+const APPROVAL_PATCH = (source) => ({
+  approved: source,
+  gate: "none",
+  status: "PRONTO",
+  next: { stage: "04-aplicar", ia: "claude", skill: "aplicar-change" }
+});
 
 function fmtDuration(sec) {
   const s = Math.max(0, Number(sec) || 0);
@@ -72,6 +113,7 @@ class WorkerOrchestrator {
     this.activeRunners = new Map();
     this.pendingPermsMeta = new Map();
     this.mirrors = new Map();
+    this.resumeTimers = new Map();
     this.cardTimer = null;
     this.mirrorTimer = null;
   }
@@ -94,7 +136,9 @@ class WorkerOrchestrator {
         worktreePath: null,
         branchName: null,
         risk: null,
+        approved: null,
         pcApprovedHighRisk: false,
+        resumeAt: null,
         pid: null,
         iaLabel: null,
         cardMessageId: null,
@@ -143,6 +187,8 @@ class WorkerOrchestrator {
   async start() {
     await this.recoverInterruptedRuns();
     await this.seedMirrorSnapshots();
+    await this.consumePendingApprovals();
+    for (const projectId of Object.keys(this.state.runs || {})) this.scheduleResume(projectId);
 
     const refreshMs = Math.max(20, Number(this.cfg.defaults.cardRefreshSec) || 60) * 1000;
     this.cardTimer = setInterval(() => {
@@ -177,7 +223,7 @@ class WorkerOrchestrator {
       const names = Object.keys(this.cfg.projects || {});
       await this.tg.sendMessage(
         this.chatId,
-        `🟢 AI-Kit Worker v2.2.5 online (Modo Espelho VS Code ativo).\nProjetos monitorados (${names.length}): ${names.join(", ") || "nenhum"}\nUse /status dentro do tópico de cada projeto.`,
+        `🟢 AI-Kit Worker v${KIT_VERSION} online (Modo Espelho VS Code ativo).\nProjetos monitorados (${names.length}): ${names.join(", ") || "nenhum"}\nUse /status dentro do tópico de cada projeto.`,
         { threadId: this.cfg.telegram.generalThreadId, silent: true }
       ).catch(() => {});
     }
@@ -186,6 +232,7 @@ class WorkerOrchestrator {
   stop() {
     if (this.cardTimer) clearInterval(this.cardTimer);
     if (this.mirrorTimer) clearInterval(this.mirrorTimer);
+    for (const projectId of [...this.resumeTimers.keys()]) this.clearResumeTimer(projectId);
     for (const runner of this.activeRunners.values()) {
       runner.abort();
     }
@@ -765,11 +812,14 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       RUNNING: "🟢 RODANDO (Worker)",
       WAITING_USER_INPUT: "🟡 PARADO (Aguardando sua resposta)",
       WAITING_APPROVAL: "🟠 PARADO (Aguardando aprovação)",
+      WAITING_ADJUSTMENTS: "🟡 PARADO (Aguardando os ajustes a aplicar)",
       WAITING_PC_APPROVAL: "🔴 PARADO (Risco HIGH — revisar no PC)",
       PAUSED: "⏸ PARADO (Pausado)",
       PAUSED_QUOTA: "⏳ PARADO (Cota esgotada)",
       INTERRUPTED: "⚠️ PARADO (Interrompido)",
-      PRONTO_REVISAO: "✅ PARADO (Pronto para revisão no PC)",
+      PRONTO_REVISAO: "✅ PARADO (Homologado — fechar no PC)",
+      WAITING_HUMAN: "🧪 PARADO (Itens humanos a validar)",
+      DONE: "🏁 Concluída",
       BLOCKED: "🛑 PARADO (Bloqueado)"
     }[run.status] || run.status;
 
@@ -847,6 +897,15 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
     ];
     if (run.status === "INTERRUPTED" || run.status === "PAUSED" || run.status === "PAUSED_QUOTA" || run.status === "BLOCKED") {
       return [row1, [{ text: "▶ Retomar via handoff", callback_data: `resume:${projectId}` }]];
+    }
+    if (run.status === "WAITING_APPROVAL" || run.status === "WAITING_ADJUSTMENTS") {
+      return [row1, [
+        { text: "✅ Aprovar Spec e Implementar", callback_data: `approve:${projectId}` },
+        { text: "🛠 Aplicar ajustes", callback_data: `adjust:${projectId}` }
+      ]];
+    }
+    if (run.status === "WAITING_HUMAN") {
+      return [row1, [{ text: "✅ Itens humanos validados", callback_data: `validated:${projectId}` }]];
     }
     const m = this.getMirror(projectId);
     if (m.logLines.length > 0) {
@@ -969,6 +1028,8 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
         const run = this.getRun(proj.id);
         if (run.status === "WAITING_USER_INPUT") {
           await this.continueExploreWithAnswer(proj, text);
+        } else if (run.status === "WAITING_ADJUSTMENTS") {
+          await this.applyProposalAdjustments(proj, text);
         }
       }
       return;
@@ -985,7 +1046,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
 
     if (!proj) {
       if (cmd === "/status") {
-        const lines = ["📊 Painel Geral — AI-Kit Worker v2.2.5"];
+        const lines = [`📊 Painel Geral — AI-Kit Worker v${KIT_VERSION}`];
         const diskWindowSec = Number(this.cfg.defaults.diskActiveWindowSec) || 120;
         for (const [id, p] of Object.entries(this.cfg.projects || {})) {
           const r = this.getRun(id);
@@ -1151,17 +1212,18 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       return;
     }
     if (action === "approve") {
-      const run = this.getRun(projectId);
-      if (run.status !== "WAITING_APPROVAL") {
-        await this.tg.answerCallback(cb.id, "Esta proposta não está aguardando aprovação mobile.", true);
-        return;
-      }
-      if (run.risk === "high" && !run.pcApprovedHighRisk) {
-        await this.tg.answerCallback(cb.id, "Bloqueado: risco ALTO exige aprovação no PC.", true);
-        return;
-      }
-      await this.tg.answerCallback(cb.id, "Spec aprovada! Iniciando /aplicar-change...");
-      await this.runApplyAndQaPipeline(proj);
+      const refusal = await this.approveFromTelegram(proj);
+      await this.tg.answerCallback(cb.id, refusal || "Spec aprovada! Iniciando /aplicar-change...", Boolean(refusal));
+      return;
+    }
+    if (action === "adjust") {
+      const refusal = await this.requestAdjustments(proj);
+      await this.tg.answerCallback(cb.id, refusal || "Responda no tópico com os ajustes a aplicar.", Boolean(refusal));
+      return;
+    }
+    if (action === "validated") {
+      const refusal = await this.markHumanValidated(proj);
+      await this.tg.answerCallback(cb.id, refusal || "Itens humanos validados — registrando HOMOLOGADO.", Boolean(refusal));
       return;
     }
     if (action === "propose_from_explore") {
@@ -1183,7 +1245,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
   helpText(proj) {
     const scope = proj ? `Projeto do tópico: ${proj.id} (${proj.path})` : "Tópico Geral";
     return [
-      `🤖 AI-Kit Worker v2.2.5 — ${scope}`,
+      `🤖 AI-Kit Worker v${KIT_VERSION} — ${scope}`,
       "",
       "/status — Força atualização ao vivo do Card (Worker ou VS Code espelhado)",
       "/fila — Lista próximas fatias pendentes",
@@ -1361,220 +1423,265 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
     const run = this.getRun(proj.id);
     const changeName = buildChangeName(slugInput);
     const wt = ensureWorktree(proj.path, changeName);
+    // Worktree reutilizado da mesma change preserva risco e aprovações (A-03).
+    if (!(wt.reused && run.changeName === changeName)) {
+      run.risk = null;
+      run.approved = null;
+      run.pcApprovedHighRisk = false;
+      run.resumeAt = null;
+      run.attempts = { apply_fix: 0 };
+    }
     run.changeName = changeName;
     run.worktreePath = wt.worktreePath;
     run.branchName = wt.branchName;
-    run.pcApprovedHighRisk = false;
     this.persist();
     return { run, wt };
   }
 
+  handoffPath(run) {
+    return path.join(run.worktreePath, "openspec", "changes", run.changeName, "handoff.md");
+  }
+
+  readHandoff(run) {
+    if (!run.worktreePath || !run.changeName) return null;
+    return readHandoffFrontmatter(this.handoffPath(run));
+  }
+
+  patchHandoff(run, patch) {
+    try { return patchHandoffFrontmatter(this.handoffPath(run), patch); } catch (_) { return false; }
+  }
+
+  // Lida do checkout principal: o worktree é editável pela IA.
+  automationFor(proj) {
+    return normalizeAutomation(parseProjectYaml(path.join(proj.path, ".ai", "project.yaml")).automation);
+  }
+
+  currentRisk(run) {
+    return effectiveRisk((this.readHandoff(run) || {}).risk, run.risk);
+  }
+
+  // Prompt de 2 linhas: o roteiro está na skill e o contexto no handoff.
+  buildPrompt(run, step, extra) {
+    const skillPath = step.ia === "claude"
+      ? `.claude/skills/${step.skill}/SKILL.md`
+      : `.agent/skills/${step.skill}/SKILL.md`;
+    const lines = [
+      `Execute a skill ${skillPath} para a change ${run.changeName}.`,
+      `Entrada: openspec/changes/${run.changeName}/handoff.md.`
+    ];
+    if (extra) lines.push(extra);
+    return lines.join("\n");
+  }
+
   async startExplore(proj, slugInput) {
     try {
-      const { run } = await this.prepareWorktree(proj, slugInput);
-      const prompt = [
-        `Execute a skill .agent/skills/openspec-explore/SKILL.md para a change "${run.changeName}".`,
-        "Leia .ai/project.yaml e apenas os arquivos relevantes. Não edite código de aplicação.",
-        `Ao final, escreva openspec/changes/${run.changeName}/exploracao.md e liste objetivamente qualquer pergunta bloqueante para o usuário responder.`
-      ].join("\n");
-
-      const args = buildAgyArgs(prompt, "explore", this.cfg.defaults, { ...proj, agyLogFile: path.join(WORKER_HOME, "logs", `agy-${proj.id}.log`) });
-      const res = await this.executeRunner(proj, {
-        kind: "agy",
-        args,
-        stageLabel: "01-Explorar",
-        iaLabel: "Antigravity CLI (T1 · high)"
-      });
-
-      await this.handleExploreResult(proj, res);
+      await this.prepareWorktree(proj, slugInput);
+      await this.runStep(proj, stepFor("openspec-explore"));
     } catch (err) {
       await this.tg.sendMessage(this.chatId, `❌ Erro ao iniciar exploração: ${err.message}`, { threadId: proj.threadId });
     }
   }
 
   async continueExploreWithAnswer(proj, userAnswer) {
-    const run = this.getRun(proj.id);
-    const prompt = [
-      `Continue a skill .agent/skills/openspec-explore/SKILL.md na change "${run.changeName}".`,
-      "Resposta do usuário às dúvidas anteriores:",
-      "---",
-      userAnswer,
-      "---",
-      "Atualize exploracao.md e handoff.md. Não edite código de aplicação. Informe se já está pronto para openspec-propose ou se ainda há dúvida bloqueante."
-    ].join("\n");
-
-    const args = buildAgyArgs(prompt, "explore", this.cfg.defaults, { ...proj, agyLogFile: path.join(WORKER_HOME, "logs", `agy-${proj.id}.log`) });
-    const res = await this.executeRunner(proj, {
-      kind: "agy",
-      args,
-      stageLabel: "01-Explorar (rodada)",
-      iaLabel: "Antigravity CLI (T1 · high)"
-    });
-    await this.handleExploreResult(proj, res);
-  }
-
-  async handleExploreResult(proj, res) {
-    const run = this.getRun(proj.id);
-    if (await this.handleCommonFailure(proj, res)) return;
-
-    const boundary = auditBoundary(run.worktreePath, "explore");
-    if (!boundary.ok) {
-      run.status = "BLOCKED";
-      run.lastSummary = `Violação de fronteira no explore: ${boundary.violations.join(", ")}`;
-      this.persist();
-      await this.refreshCard(proj.id, false);
-      await this.tg.sendMessage(
-        this.chatId,
-        `🚨 Violação de fronteira em ${proj.id}: o planejador tocou arquivos fora de openspec/docs:\n${boundary.violations.join("\n")}`,
-        { threadId: proj.threadId }
-      );
-      return;
+    try {
+      await this.runStep(proj, stepFor("openspec-explore"), {
+        extra: ["Resposta do usuário às dúvidas da exploração:", "---", userAnswer, "---"].join("\n")
+      });
+    } catch (err) {
+      await this.tg.sendMessage(this.chatId, `❌ Erro na exploração: ${err.message}`, { threadId: proj.threadId });
     }
-
-    run.status = "WAITING_USER_INPUT";
-    run.lastSummary = "Exploração concluída — responda no tópico ou avance para Propor.";
-    this.persist();
-    await this.refreshCard(proj.id, false);
-
-    const snippet = res.finalText || readHandoffSnippet(run.worktreePath, run.changeName) || res.logTail.slice(-10).join("\n");
-    await this.tg.sendMessage(
-      this.chatId,
-      `🧭 Exploração concluída (${run.changeName}):\n\n${snippet.slice(0, 2600)}\n\n💬 Responda em texto aqui se houver dúvidas, ou toque abaixo para montar a proposta:`,
-      {
-        threadId: proj.threadId,
-        buttons: [[
-          { text: "📐 Gerar Proposta (propose + revisão)", callback_data: `propose_from_explore:${proj.id}` },
-          { text: "⏸ Pausar", callback_data: `reject:${proj.id}` }
-        ]]
-      }
-    );
   }
 
   async startPropose(proj, slugInput) {
     try {
       const { run } = await this.prepareWorktree(proj, slugInput);
-      const prompt = [
-        `Execute a skill .agent/skills/openspec-propose/SKILL.md para a change "${run.changeName}".`,
-        "Inclua obrigatoriamente o frontmatter YAML de risco (risk: low | medium | high, needs_explore, sensitive_paths) em proposal.md.",
-        "Gere design.md com critérios de aceite travados, delta specs e tasks.md em Blocos Atômicos + Verificação.",
-        "Em seguida execute a revisão read-only (.agent/skills/revisar-proposta/SKILL.md) gravando revisao-proposta.md e atualizando handoff.md.",
-        "NUNCA edite código de aplicação."
-      ].join("\n");
-
-      const args = buildAgyArgs(prompt, "propose", this.cfg.defaults, { ...proj, agyLogFile: path.join(WORKER_HOME, "logs", `agy-${proj.id}.log`) });
-      const res = await this.executeRunner(proj, {
-        kind: "agy",
-        args,
-        stageLabel: "02-Propor + Revisar",
-        iaLabel: "Antigravity CLI (T1 · high)"
-      });
-
-      if (await this.handleCommonFailure(proj, res)) return;
-
-      const boundary = auditBoundary(run.worktreePath, "propose");
-      if (!boundary.ok) {
-        run.status = "BLOCKED";
-        run.lastSummary = `Violação de fronteira no propose: ${boundary.violations.join(", ")}`;
-        this.persist();
-        await this.refreshCard(proj.id, false);
-        await this.tg.sendMessage(
-          this.chatId,
-          `🚨 Violação de fronteira em ${proj.id}: o planejador alterou código de aplicação durante propose:\n${boundary.violations.join("\n")}`,
-          { threadId: proj.threadId }
-        );
-        return;
-      }
-
-      const riskInfo = parseProposalRisk(run.worktreePath, run.changeName);
-      const reviewInfo = parseReviewReport(run.worktreePath, run.changeName);
-      run.risk = riskInfo.risk;
-
-      const hasBlockers = reviewInfo.blockers == null || reviewInfo.blockers > 0 || !reviewInfo.validateOk;
-
-      if (riskInfo.risk === "high") {
-        run.status = "WAITING_PC_APPROVAL";
-        run.lastSummary = "Risco HIGH: aprovação pelo celular desabilitada (revisar no PC).";
-        this.persist();
-        await this.refreshCard(proj.id, false);
-        await this.tg.sendMessage(
-          this.chatId,
-          `🔴 PROPOSTA DE RISCO ALTO (${run.changeName})\nAprovação pelo celular está DESABILITADA por política anti-vibe-coding.\n\nRevisão: ${reviewInfo.summary}\nWorktree: ${run.worktreePath}\n\nRevise proposal.md/design.md no monitor e, se aprovado, rode no PowerShell:\nai-kit worker approve ${proj.id}`,
-          { threadId: proj.threadId }
-        );
-        return;
-      }
-
-      if (hasBlockers) {
-        run.status = "BLOCKED";
-        run.lastSummary = `Revisão encontrou bloqueantes (${reviewInfo.blockers ?? "?"}).`;
-        this.persist();
-        await this.refreshCard(proj.id, false);
-        await this.tg.sendMessage(
-          this.chatId,
-          `🛑 Proposta bloqueada na revisão (${run.changeName}):\n\n${reviewInfo.summary}\n\nCorrija via openspec-update-change ou revise no PC.`,
-          { threadId: proj.threadId }
-        );
-        return;
-      }
-
-      run.status = "WAITING_APPROVAL";
-      run.lastSummary = `Proposta revisada (risk=${riskInfo.risk}, 0 bloqueantes) — aguardando OK.`;
+      // Nova proposta invalida aprovação anterior
+      run.approved = null;
+      run.pcApprovedHighRisk = false;
       this.persist();
-      await this.refreshCard(proj.id, false);
-
-      const handoff = readHandoffSnippet(run.worktreePath, run.changeName) || reviewInfo.summary;
-      await this.tg.sendMessage(
-        this.chatId,
-        `📋 Proposta pronta para aprovação (${run.changeName})\nRisco: ${riskInfo.risk.toUpperCase()} | Bloqueantes: 0 | openspec validate: OK\n\n${handoff.slice(0, 2200)}`,
-        {
-          threadId: proj.threadId,
-          buttons: [[
-            { text: "✅ Aprovar Spec e Implementar", callback_data: `approve:${proj.id}` },
-            { text: "⏸ Pausar", callback_data: `reject:${proj.id}` }
-          ]]
-        }
-      );
+      if (this.readHandoff(run)) this.patchHandoff(run, { approved: "no" });
+      await this.runStep(proj, stepFor("openspec-propose"));
     } catch (err) {
       await this.tg.sendMessage(this.chatId, `❌ Erro no propose: ${err.message}`, { threadId: proj.threadId });
     }
   }
 
-  async runApplyAndQaPipeline(proj) {
+  // Ajustes da proposta: o usuário escolhe no relatório da revisão; o update-change termina revisando de novo em subagente limpo.
+  async requestAdjustments(proj) {
+    const run = this.getRun(proj.id);
+    if (!["WAITING_APPROVAL", "WAITING_PC_APPROVAL"].includes(run.status)) return "Esta proposta não está aguardando decisão.";
+    run.status = "WAITING_ADJUSTMENTS";
+    run.lastSummary = "Aguardando os ajustes a aplicar na proposta.";
+    this.persist();
+    await this.refreshCard(proj.id, false);
+    await this.tg.sendMessage(
+      this.chatId,
+      `🛠 Quais ajustes aplicar em ${run.changeName}? Responda aqui em texto.\nEx.: "bloqueantes e importantes", "tudo", "B1, I2 e a sugestão de nomenclatura" ou instruções livres.`,
+      { threadId: proj.threadId }
+    );
+    return null;
+  }
+
+  async applyProposalAdjustments(proj, userChoice) {
+    try {
+      const run = this.getRun(proj.id);
+      // Proposta alterada invalida aprovação anterior
+      run.approved = null;
+      run.pcApprovedHighRisk = false;
+      this.persist();
+      this.patchHandoff(run, { approved: "no" });
+      await this.runStep(proj, stepFor("openspec-update-change"), {
+        extra: ["Ajustes escolhidos pelo usuário (aplique somente estes):", "---", userChoice, "---"].join("\n")
+      });
+    } catch (err) {
+      await this.tg.sendMessage(this.chatId, `❌ Erro ao aplicar ajustes: ${err.message}`, { threadId: proj.threadId });
+    }
+  }
+
+  async startHomologar(proj) {
     const run = this.getRun(proj.id);
     if (!run.changeName || !run.worktreePath) {
-      await this.tg.sendMessage(this.chatId, "Nenhuma change ativa para aplicar.", { threadId: proj.threadId });
+      await this.tg.sendMessage(this.chatId, "Nenhuma change ativa para homologar.", { threadId: proj.threadId });
+      return;
+    }
+    try {
+      await this.runStep(proj, stepFor("homologar-change"));
+    } catch (err) {
+      await this.tg.sendMessage(this.chatId, `❌ Erro na homologação: ${err.message}`, { threadId: proj.threadId });
+    }
+  }
+
+  async resumeProject(proj) {
+    const run = this.getRun(proj.id);
+    if (!run.changeName || !run.worktreePath) {
+      await this.tg.sendMessage(this.chatId, `Nenhuma change ativa para retomar em ${proj.id}.`, { threadId: proj.threadId });
+      return;
+    }
+    if (this.activeRunners.has(proj.id)) {
+      await this.tg.sendMessage(this.chatId, `Já existe uma execução ativa em ${proj.id}.`, { threadId: proj.threadId });
+      return;
+    }
+    this.clearResumeTimer(proj.id);
+    run.resumeAt = null;
+    run.pauseRequested = false;
+    this.persist();
+    try {
+      await this.advance(proj);
+    } catch (err) {
+      await this.tg.sendMessage(this.chatId, `❌ Erro ao retomar: ${err.message}`, { threadId: proj.threadId });
+    }
+  }
+
+  // Lê o frontmatter do handoff e executa o próximo passo ou para no gate humano correspondente.
+  async advance(proj, decision = null, res = null) {
+    const run = this.getRun(proj.id);
+    const d = decision || decideNext(this.readHandoff(run), this.automationFor(proj), run);
+    if (d.stop) return this.applyGate(proj, d, res);
+
+    if (run.pauseRequested) {
+      run.status = "PAUSED";
+      run.pauseRequested = false;
+      run.lastSummary = `Pausado antes de ${ACTIONS[d.action].label} conforme solicitado.`;
+      this.persist();
+      await this.refreshCard(proj.id, false);
+      await this.tg.sendMessage(this.chatId, `⏸ Pausado em ${proj.id} antes de ${ACTIONS[d.action].label}. Use /retomar para seguir.`, { threadId: proj.threadId });
       return;
     }
 
-    const prompt = [
-      `Execute a skill .claude/skills/aplicar-change/SKILL.md para a change "${run.changeName}".`,
-      "A proposta está formalmente APROVADO PARA IMPLEMENTAÇÃO pelo usuário.",
-      "Execute bloco a bloco via subagente implementar-bloco + rodar-testes + ai-kit telemetry, gere entrega.md (com Diff_Hash) e atualize handoff.md.",
-      "NUNCA faça commit, push ou archive."
-    ].join("\n");
-
-    const args = buildClaudeArgs(prompt, this.cfg.defaults, proj);
-    const res = await this.executeRunner(proj, {
-      kind: "claude",
-      args,
-      stageLabel: "04-Aplicar Change",
-      iaLabel: "Claude CLI (Sonnet · T2)"
-    });
-
-    if (await this.handleCommonFailure(proj, res)) return;
-
-    const tel = collectTelemetry(run.worktreePath);
-    if (!tel.isGit || !tel.testIntegrity.ok) {
-      run.status = "BLOCKED";
-      run.lastSummary = `Telemetria acusou violação de integridade de testes: ${(tel.testIntegrity && tel.testIntegrity.alerts || []).join("; ")}`;
+    if (d.fix) {
+      // Circuit breaker de autocorreção: só o worker incrementa attempts
+      const fm = this.readHandoff(run) || {};
+      const cur = fm.attempts && typeof fm.attempts === "object" ? fm.attempts : {};
+      const saved = run.attempts && typeof run.attempts === "object" ? run.attempts : {};
+      const pick = (k) => Math.max(Number.parseInt(cur[k], 10) || 0, Number.parseInt(saved[k], 10) || 0);
+      const attempts = { apply_fix: pick("apply_fix") };
+      attempts[d.fix] += 1;
+      run.attempts = attempts;
       this.persist();
-      await this.refreshCard(proj.id, false);
+      this.patchHandoff(run, { attempts });
       await this.tg.sendMessage(
         this.chatId,
-        `🚨 BLOQUEADO pela telemetria determinística em ${proj.id}:\n${(tel.testIntegrity.alerts || []).join("\n")}`,
-        { threadId: proj.threadId }
-      );
-      return;
+        `🔁 Correção automática ${attempts[d.fix]}/${this.automationFor(proj).max_auto_fix} em ${proj.id}: ${ACTIONS[d.action].label}.`,
+        { threadId: proj.threadId, silent: true }
+      ).catch(() => {});
+    }
+    return this.runStep(proj, d);
+  }
+
+  async runStep(proj, step, opts = {}) {
+    const run = this.getRun(proj.id);
+    const meta = ACTIONS[step.action];
+    const before = JSON.stringify(this.readHandoff(run));
+    const snapshot = step.action === "homologar" ? snapshotWorkingFiles(run.worktreePath) : null;
+
+    const prompt = this.buildPrompt(run, step, opts.extra);
+    const args = step.ia === "claude"
+      ? buildClaudeArgs(prompt, this.cfg.defaults, proj)
+      : buildAgyArgs(prompt, meta.agyStage, this.cfg.defaults, { ...proj, agyLogFile: path.join(WORKER_HOME, "logs", `agy-${proj.id}.log`) });
+    const res = await this.executeRunner(proj, {
+      kind: step.ia,
+      args,
+      stageLabel: meta.label,
+      iaLabel: meta.iaLabel
+    });
+    if (await this.handleCommonFailure(proj, res)) return;
+
+    if (step.action === "close") {
+      const fm = this.readHandoff(run);
+      if (!fm || fm.stage === "06-concluir") return this.applyGate(proj, { stop: true, gate: "done", motivo: "Change concluída." }, res);
+      return this.block(proj, `Conclusão não registrou 06-concluir no handoff (stage ${fm.stage}).`);
+    }
+
+    if (!(await this.checkStageResult(proj, step, snapshot))) return;
+
+    const fm = this.readHandoff(run);
+    if (!fm || STAGES.indexOf(fm.stage) < STAGES.indexOf(step.stage)) {
+      return this.block(proj, `${meta.label} terminou sem registrar a etapa no frontmatter do handoff.md.`);
+    }
+    const decision = decideNext(fm, this.automationFor(proj), run);
+    if (!decision.stop && JSON.stringify(fm) === before) {
+      return this.block(proj, `${meta.label} não alterou o frontmatter do handoff.md; parado para evitar laço.`);
+    }
+    return this.advance(proj, decision, res);
+  }
+
+  // Auditorias determinísticas por etapa. Retorna false se bloqueou.
+  async checkStageResult(proj, step, snapshot) {
+    const run = this.getRun(proj.id);
+
+    if (["explore", "propose", "update", "review"].includes(step.action)) {
+      const boundary = auditBoundary(run.worktreePath, step.action === "explore" ? "explore" : "propose");
+      if (!boundary.ok) {
+        await this.block(proj, `Violação de fronteira em ${ACTIONS[step.action].label}: o planejador tocou arquivos fora de openspec/docs:\n${boundary.violations.join("\n")}`);
+        return false;
+      }
+      if (step.action === "propose" || step.action === "update") {
+        // Risco só sobe: nunca rebaixa o que já foi observado
+        run.risk = effectiveRisk(run.risk, parseProposalRisk(run.worktreePath, run.changeName).risk);
+        this.persist();
+      }
+      return true;
+    }
+
+    if (step.action === "apply") return this.runApplyAndQaPipeline(proj);
+
+    if (step.action === "homologar") {
+      const audit = auditHomologarSnapshot(snapshot, snapshotWorkingFiles(run.worktreePath), run.changeName);
+      if (!audit.ok) {
+        await this.block(proj, `Homologação alterou arquivos fora de .tmp/ e dos artefatos da change:\n${audit.violations.join("\n")}`);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // Pós-apply: telemetria, promoção de risco e exigência de handoff/entrega prontos antes de homologar (A-04).
+  async runApplyAndQaPipeline(proj) {
+    const run = this.getRun(proj.id);
+    const tel = collectTelemetry(run.worktreePath);
+    if (!tel.isGit || !tel.testIntegrity.ok) {
+      await this.block(proj, `Telemetria acusou violação de integridade de testes:\n${(tel.testIntegrity && tel.testIntegrity.alerts || []).join("\n")}`);
+      return false;
     }
 
     if (tel.sensitiveTouched.length > 0 && run.risk !== "high") {
@@ -1587,110 +1694,208 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       );
     }
 
-    if (run.pauseRequested) {
-      run.status = "PAUSED";
-      run.pauseRequested = false;
-      run.lastSummary = "Pausado após /aplicar-change conforme solicitado.";
-      this.persist();
-      await this.refreshCard(proj.id, false);
-      await this.tg.sendMessage(this.chatId, `⏸ Pausado após implementação em ${proj.id}. Use /homologar quando quiser seguir.`, { threadId: proj.threadId });
-      return;
+    const fm = this.readHandoff(run) || {};
+    const next = fm.next && typeof fm.next === "object" ? fm.next : {};
+    const entregaPath = path.join(run.worktreePath, "openspec", "changes", run.changeName, "entrega.md");
+    let entregaOk = false;
+    try { entregaOk = /^Status:\s*pronta para arquivar\b/im.test(fs.readFileSync(entregaPath, "utf8")); } catch (_) {}
+    if (String(fm.status).toUpperCase() !== "PRONTO" || next.stage !== "05-homologar" || !entregaOk) {
+      await this.block(
+        proj,
+        `Apply terminou sem liberar a homologação (handoff status=${fm.status || "?"}, next=${next.stage || "?"}, entrega.md ${entregaOk ? "pronta" : "não pronta para arquivar"}).`
+      );
+      return false;
     }
-
-    await this.startHomologar(proj);
+    return true;
   }
 
-  async startHomologar(proj) {
+  async block(proj, motivo) {
+    return this.applyGate(proj, { stop: true, gate: "blocked", motivo });
+  }
+
+  async applyGate(proj, d, res = null) {
     const run = this.getRun(proj.id);
-    if (!run.changeName || !run.worktreePath) {
-      await this.tg.sendMessage(this.chatId, "Nenhuma change ativa para homologar.", { threadId: proj.threadId });
-      return;
-    }
+    const snippet = () => readHandoffSnippet(run.worktreePath, run.changeName) || "";
+    const send = (text, buttons) => this.tg.sendMessage(this.chatId, text, { threadId: proj.threadId, buttons });
 
-    const prompt = [
-      `Execute a skill .agent/skills/homologar-change/SKILL.md para a change "${run.changeName}".`,
-      "Valide entrega.md e ai-kit telemetry, gere roteiro-teste.md se ausente, execute os cenários IA-CLI/IA-UI na sandbox .tmp/homologacao/ e atualize handoff.md.",
-      "NUNCA edite código-fonte, NUNCA arquive e NUNCA faça commit/push."
-    ].join("\n");
-
-    const args = buildAgyArgs(prompt, "homologar", this.cfg.defaults, { ...proj, agyLogFile: path.join(WORKER_HOME, "logs", `agy-${proj.id}.log`) });
-    const res = await this.executeRunner(proj, {
-      kind: "agy",
-      args,
-      stageLabel: "05-Homologar (QA)",
-      iaLabel: "Antigravity CLI (T2 · QA)"
-    });
-
-    if (await this.handleCommonFailure(proj, res)) return;
-
-    const tel = collectTelemetry(run.worktreePath);
-    const handoff = readHandoffSnippet(run.worktreePath, run.changeName) || "";
-    const qaFailed = /BLOQUEADA/i.test(handoff);
-
-    if (qaFailed) {
-      run.status = "BLOCKED";
-      run.lastSummary = "Homologação encontrou falha (ver tasks.md / sandbox preservada).";
+    if (d.gate === "explore") {
+      run.status = "WAITING_USER_INPUT";
+      run.lastSummary = "Exploração concluída — responda no tópico ou avance para Propor.";
       this.persist();
       await this.refreshCard(proj.id, false);
-      await this.tg.sendMessage(
-        this.chatId,
-        `🛑 Homologação BLOQUEADA em ${proj.id} (${run.changeName}).\n\n${handoff}\n\nUse /retomar para devolver ao /aplicar-change ou inspecione no PC.`,
-        {
-          threadId: proj.threadId,
-          buttons: [[{ text: "▶ Devolver ao /aplicar-change", callback_data: `resume:${proj.id}` }]]
-        }
+      const text = (res && res.finalText) || snippet() || (res ? res.logTail.slice(-10).join("\n") : "");
+      await send(
+        `🧭 Exploração (${run.changeName}) — ${d.motivo}\n\n${text.slice(0, 2600)}\n\n💬 Responda em texto aqui se houver dúvidas, ou toque abaixo para montar a proposta:`,
+        [[
+          { text: "📐 Gerar Proposta (propose + revisão)", callback_data: `propose_from_explore:${proj.id}` },
+          { text: "⏸ Pausar", callback_data: `reject:${proj.id}` }
+        ]]
       );
       return;
     }
 
-    run.status = "PRONTO_REVISAO";
-    run.lastSummary = `Homologado! Diff_Hash ${tel.diffHash || "?"} — aguardando revisão no PC.`;
-    this.persist();
-    await this.refreshCard(proj.id, false);
+    if (d.gate === "approval" || d.gate === "approval_pc") {
+      const risk = this.currentRisk(run);
+      const review = parseReviewReport(run.worktreePath, run.changeName);
+      if (d.gate === "approval_pc" || risk === "high") {
+        run.status = "WAITING_PC_APPROVAL";
+        run.lastSummary = "Risco HIGH: aprovação só pelo PC.";
+        this.persist();
+        await this.refreshCard(proj.id, false);
+        await send(`🔴 PROPOSTA DE RISCO ALTO (${run.changeName})\nAprovação pelo celular está DESABILITADA.\n\nRevisão: ${review.summary}\nWorktree: ${run.worktreePath}\n\nRevise proposal.md/design.md no monitor e, se aprovado, rode no PowerShell:\nai-kit worker approve ${proj.id}\n\nAjustes na proposta podem ser pedidos daqui.`,
+          [[{ text: "🛠 Aplicar ajustes", callback_data: `adjust:${proj.id}` }]]);
+        return;
+      }
+      run.status = "WAITING_APPROVAL";
+      run.lastSummary = `${d.motivo} (risk=${risk})`;
+      this.persist();
+      await this.refreshCard(proj.id, false);
+      await send(
+        `📋 ${d.motivo}\nChange: ${run.changeName} | Risco: ${risk.toUpperCase()}\n\nRevisão: ${review.summary}\n\n${snippet().slice(0, 2000)}`,
+        [
+          [
+            { text: "✅ Aprovar Spec e Implementar", callback_data: `approve:${proj.id}` },
+            { text: "🛠 Aplicar ajustes", callback_data: `adjust:${proj.id}` }
+          ],
+          [{ text: "⏸ Pausar", callback_data: `reject:${proj.id}` }]
+        ]
+      );
+      return;
+    }
 
-    const sens = tel.sensitiveTouched && tel.sensitiveTouched.length
-      ? tel.sensitiveTouched.join(", ")
-      : "nenhum";
+    if (d.gate === "human_validation") {
+      run.status = "WAITING_HUMAN";
+      run.lastSummary = d.motivo;
+      this.persist();
+      await this.refreshCard(proj.id, false);
+      await send(
+        `🧪 ${d.motivo} — ${proj.id} (${run.changeName})\n\n${snippet().slice(0, 2200)}\n\nValide os itens humanos e toque abaixo para registrar.`,
+        [[{ text: "✅ Itens humanos validados", callback_data: `validated:${proj.id}` }]]
+      );
+      return;
+    }
 
-    await this.tg.sendMessage(
-      this.chatId,
-      [
-        `✅ PRONTO PARA REVISÃO NO PC — ${proj.id}`,
+    if (d.gate === "close_pc") {
+      const tel = collectTelemetry(run.worktreePath);
+      run.status = "PRONTO_REVISAO";
+      run.lastSummary = `Homologado (Diff_Hash ${tel.diffHash || "?"}) — feche no PC.`;
+      this.persist();
+      await this.refreshCard(proj.id, false);
+      await send([
+        `✅ HOMOLOGADO — feche no PC (${d.motivo})`,
         `Change: ${run.changeName}`,
         `Branch / Worktree: ${run.branchName} (${run.worktreePath})`,
         `Diff_Hash: ${tel.diffHash || "—"} | Test_integrity: ${tel.testIntegrity && tel.testIntegrity.ok ? "OK" : "ALERTA"}`,
-        `Sensitive_touched: ${sens}`,
+        `Sensitive_touched: ${tel.sensitiveTouched && tel.sensitiveTouched.length ? tel.sensitiveTouched.join(", ") : "nenhum"}`,
         `Diff stat:\n${tel.diffStat || "—"}`,
         "",
-        "Teto da autonomia atingido: inspecione o git diff no VS Code e execute concluir-change no PC para arquivar e fazer merge na main."
-      ].join("\n"),
-      { threadId: proj.threadId }
+        "Inspecione o git diff no VS Code e execute concluir-change no PC."
+      ].join("\n"));
+      return;
+    }
+
+    if (d.gate === "done") {
+      run.status = "DONE";
+      run.lastSummary = `Change ${run.changeName} concluída.`;
+      this.persist();
+      await this.refreshCard(proj.id, false);
+      await send(`🏁 Change concluída em ${proj.id} (${run.changeName}).\n\n${((res && res.finalText) || "").slice(0, 1500)}`);
+      return;
+    }
+
+    if (d.breaker) this.patchHandoff(run, { status: "BLOQUEADA", gate: "human" });
+    run.status = "BLOCKED";
+    run.lastSummary = String(d.motivo || "Bloqueado.").split("\n")[0].slice(0, 200);
+    this.persist();
+    await this.refreshCard(proj.id, false);
+    await send(
+      `🛑 BLOQUEADO em ${proj.id} (${run.changeName || "—"}):\n${d.motivo}\n\n${snippet().slice(0, 1500)}`,
+      [[
+        { text: "▶ Retomar via handoff", callback_data: `resume:${proj.id}` },
+        { text: "📊 Telemetria", callback_data: `tel:${proj.id}` }
+      ]]
     );
   }
 
-  async resumeProject(proj) {
+  async approveFromTelegram(proj) {
     const run = this.getRun(proj.id);
-    if (!run.changeName || !run.worktreePath) {
-      await this.tg.sendMessage(this.chatId, `Nenhuma change ativa para retomar em ${proj.id}.`, { threadId: proj.threadId });
-      return;
+    if (!["WAITING_APPROVAL", "WAITING_ADJUSTMENTS"].includes(run.status)) return "Esta proposta não está aguardando aprovação mobile.";
+    if (this.currentRisk(run) === "high") return "Bloqueado: risco ALTO exige aprovação no PC.";
+    run.approved = "telegram";
+    this.persist();
+    this.patchHandoff(run, APPROVAL_PATCH("telegram"));
+    this.advance(proj).catch((err) => this.block(proj, `Erro após aprovação: ${err.message}`).catch(() => {}));
+    return null;
+  }
+
+  // Chamado pelo hook-server (POST /admin/approve) e pelas aprovações pendentes gravadas com o daemon parado.
+  async approveFromPc(projectId) {
+    const raw = this.cfg.projects[projectId];
+    if (!raw) return { ok: false, message: `Projeto "${projectId}" não cadastrado.` };
+    const proj = { id: projectId, ...raw };
+    const run = this.getRun(projectId);
+    if (!run.changeName || !run.worktreePath) return { ok: false, message: `Nenhuma change ativa em ${projectId}.` };
+    if (!["WAITING_PC_APPROVAL", "WAITING_APPROVAL", "WAITING_ADJUSTMENTS"].includes(run.status)) {
+      return { ok: false, message: `Change "${run.changeName}" não está aguardando aprovação (status ${run.status}).` };
     }
-    if (run.stage && run.stage.startsWith("05-")) {
-      await this.startHomologar(proj);
-      return;
+    run.approved = "pc";
+    run.pcApprovedHighRisk = true;
+    run.lastSummary = "Aprovada no PC.";
+    this.persist();
+    this.patchHandoff(run, APPROVAL_PATCH("pc"));
+    await this.tg.sendMessage(this.chatId, `🖥 Change ${run.changeName} aprovada no PC — iniciando implementação.`, { threadId: proj.threadId }).catch(() => {});
+    this.advance(proj).catch((err) => this.block(proj, `Erro após aprovação: ${err.message}`).catch(() => {}));
+    return { ok: true, message: `Change "${run.changeName}" (${projectId}) aprovada no PC; implementação iniciada pelo worker.` };
+  }
+
+  async consumePendingApprovals() {
+    let files = [];
+    try { files = fs.readdirSync(APPROVALS_DIR).filter((f) => f.endsWith(".json")); } catch (_) { return; }
+    for (const file of files) {
+      const full = path.join(APPROVALS_DIR, file);
+      let data = null;
+      try { data = JSON.parse(fs.readFileSync(full, "utf8")); } catch (_) {}
+      try { fs.unlinkSync(full); } catch (_) {}
+      if (!data || !data.projectId) continue;
+      const run = this.getRun(data.projectId);
+      if (run.changeName !== data.changeName) {
+        console.warn(`[worker] Aprovação pendente ignorada: ${data.projectId} está em "${run.changeName}", não "${data.changeName}".`);
+        continue;
+      }
+      const r = await this.approveFromPc(data.projectId);
+      console.log(`[worker] Aprovação pendente de ${data.projectId}: ${r.message}`);
     }
-    if (run.stage && run.stage.startsWith("02-")) {
-      await this.startPropose(proj, run.changeName);
-      return;
-    }
-    if (run.risk === "high" && !run.pcApprovedHighRisk) {
-      await this.tg.sendMessage(
-        this.chatId,
-        `🔴 Change de risco ALTO exige liberação no PC: ai-kit worker approve ${proj.id}`,
-        { threadId: proj.threadId }
-      );
-      return;
-    }
-    await this.runApplyAndQaPipeline(proj);
+  }
+
+  async markHumanValidated(proj) {
+    const run = this.getRun(proj.id);
+    if (run.status !== "WAITING_HUMAN") return "Nada aguardando validação humana.";
+    this.patchHandoff(run, { status: "HOMOLOGADO", gate: "none" });
+    this.advance(proj).catch((err) => this.block(proj, `Erro após validação: ${err.message}`).catch(() => {}));
+    return null;
+  }
+
+  scheduleResume(projectId) {
+    this.clearResumeTimer(projectId);
+    const run = this.getRun(projectId);
+    if (run.status !== "PAUSED_QUOTA" || !run.resumeAt) return;
+    const at = run.resumeAt;
+    const timer = setTimeout(() => {
+      this.resumeTimers.delete(projectId);
+      const raw = this.cfg.projects[projectId];
+      const cur = this.getRun(projectId);
+      if (!raw || cur.status !== "PAUSED_QUOTA" || cur.resumeAt !== at) return;
+      const proj = { id: projectId, ...raw };
+      this.tg.sendMessage(this.chatId, `▶ Cota renovada — retomando ${projectId} automaticamente via handoff.`, { threadId: proj.threadId, silent: true }).catch(() => {});
+      this.resumeProject(proj).catch(() => {});
+    }, Math.min(Math.max(1000, at - Date.now()), 2147483647));
+    this.resumeTimers.set(projectId, timer);
+  }
+
+  clearResumeTimer(projectId) {
+    const t = this.resumeTimers.get(projectId);
+    if (t) clearTimeout(t);
+    this.resumeTimers.delete(projectId);
   }
 
   async handleCommonFailure(proj, res) {
@@ -1712,13 +1917,20 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
 
     if (res.quotaHit) {
       run.status = "PAUSED_QUOTA";
-      const reset = res.rateLimit && res.rateLimit.resetsAt ? ` (reset previsto às ${fmtResetTime(res.rateLimit.resetsAt)})` : "";
+      const resetsAt = res.rateLimit && Number(res.rateLimit.resetsAt);
+      const reset = resetsAt ? ` (reset previsto às ${fmtResetTime(resetsAt)})` : "";
+      // B-01: retomada automática 2 min após o reset, persistida para sobreviver a restart
+      run.resumeAt = resetsAt && this.automationFor(proj).resume_on_quota ? resetsAt * 1000 + 2 * 60 * 1000 : null;
       run.lastSummary = `Cota esgotada${reset} — aguardando renovação (sem rebaixar modelo).`;
       this.persist();
+      this.scheduleResume(proj.id);
       await this.refreshCard(proj.id, false);
+      const auto = run.resumeAt
+        ? `Retomada automática às ${new Date(run.resumeAt).toTimeString().slice(0, 5)}.`
+        : "Quando a cota renovar, toque abaixo para retomar via handoff.md.";
       await this.tg.sendMessage(
         this.chatId,
-        `⏳ Cota esgotada em ${proj.id}${reset}.\nWorktree preservado. Quando a cota renovar, toque abaixo para retomar via handoff.md.`,
+        `⏳ Cota esgotada em ${proj.id}${reset}.\nWorktree preservado. ${auto}`,
         {
           threadId: proj.threadId,
           buttons: [[{ text: "▶ Retomar via handoff", callback_data: `resume:${proj.id}` }]]

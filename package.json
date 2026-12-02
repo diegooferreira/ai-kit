@@ -1,6 +1,6 @@
 {
   "name": "ai-kit",
-  "version": "2.2.5",
+  "version": "2.3.0",
   "description": "Biblioteca central multi-IA (OpenSpec SDD) endurecida anti-vibe-coding com sync protegido, doctor, telemetry, Studio web local e Worker remoto via Telegram (Claude CLI + Antigravity CLI).",
   "private": true,
   "bin": {
@@ -8,7 +8,8 @@
   },
   "scripts": {
     "studio": "node ./bin/ai-kit.cjs studio",
-    "worker": "node ./bin/ai-kit.cjs worker start"
+    "worker": "node ./bin/ai-kit.cjs worker start",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18.0.0"

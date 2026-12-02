@@ -5,11 +5,15 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const crypto = require("crypto");
 const { execFile, spawn } = require("child_process");
 
 const KIT_ROOT = path.resolve(__dirname, "..");
 const STUDIO_HTML = path.join(KIT_ROOT, "studio", "index.html");
 const CLI_BIN = path.join(KIT_ROOT, "bin", "ai-kit.cjs");
+const TEMPLATES_DIR = path.join(KIT_ROOT, "templates");
+const TEMPLATE_FILES = ["project.yaml", "AGENTS.md", "CLAUDE.md", "modelos.md"];
+const MUTATING_METHODS = new Set(["PUT", "POST", "DELETE"]);
 
 const PROTECTED_FILES = new Set([
   "package.json",
@@ -198,11 +202,14 @@ function computeGuardrails() {
   };
   const filterHook = readRel("core/.claude/hooks/filtrar-saida-testes.cjs");
   const filterCode = stripJsComments(filterHook);
-  const hasAutoAllow = /\bpermissionDecision\s*:\s*["']allow["']/.test(filterCode);
+  // v2.3: allow só é emitido se o comando casa com permissions.allow e não casa com deny/ask
+  const allowDerived = filterCode.includes("casaPermissao(comando, carregarRegras(\"allow\"))")
+    && filterCode.includes("carregarRegras(\"deny\")");
+  const hasAutoAllow = /\bpermissionDecision\s*:\s*["']allow["']/.test(filterCode) && !allowDerived;
   const bridgeHook = readRel("core/.claude/hooks/worker-bridge.cjs");
   const protectHook = readRel("core/.claude/hooks/proteger-arquivos.cjs");
-  const verifyHook = readRel("core/.claude/hooks/verificar-regras.cjs");
-  const settingsRaw = readRel("core/.claude/settings.json");
+  const verifyHook = readRel("core/.claude/hooks/verificar-regras.cjs") + readRel("core/.claude/hooks/regras-mecanicas.cjs");
+  const settingsRaw = readRel("core/.claude/settings.base.json");
   const testesRule = readRel("core/.claude/rules/geral/testes.md");
   const cliRaw = readRel("bin/ai-kit.cjs");
   const sharedRetomar = fs.existsSync(path.join(KIT_ROOT, "core/shared/skills/retomar-change/SKILL.md"));
@@ -216,15 +223,15 @@ function computeGuardrails() {
   return [
     {
       id: "no-bypass-filter",
-      title: "Filtro de testes sem auto-allow e sem bypass composto",
+      title: "Filtro de testes com allow derivado e sem bypass composto",
       ok: Boolean(filterCode) && !hasAutoAllow && filterCode.includes("encontrarFiltroSeguro"),
-      detail: "filtrar-saida-testes.cjs bloqueia comandos compostos (;, |, ||, subshell) e respeita permissions.deny."
+      detail: "filtrar-saida-testes.cjs bloqueia comandos compostos (;, |, ||, subshell) e só libera o que já casa com permissions.allow, respeitando deny/ask."
     },
     {
       id: "anti-sabotage-tests",
       title: "Trava anti-sabotagem de testes e supressões",
       ok: verifyHook.includes("countAssertions") && verifyHook.includes("eslint-disable"),
-      detail: "verificar-regras.cjs detecta .skip/only, @ts-ignore, eslint-disable, #pragma disable e queda de assertions."
+      detail: "verificar-regras.cjs (via regras-mecanicas.cjs) detecta .skip/only, @ts-ignore, eslint-disable, #pragma disable e queda de assertions."
     },
     {
       id: "protect-edit-multiedit",
@@ -474,6 +481,34 @@ main();
   throw new Error(`Tipo desconhecido: ${kind}`);
 }
 
+function yamlEscape(value) {
+  return String(value).replace(/[\r\n]+/g, " ").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+function renderTemplates(params) {
+  const mode = ["multi-ia", "claude", "gemini"].includes(params.mode) ? params.mode : "multi-ia";
+  const stacksArr = String(params.stacks || "").split(",").map((x) => x.trim().replace(/[^a-zA-Z0-9_.-]/g, "")).filter(Boolean);
+  const build = String(params.build || "npm run build");
+  const out = {};
+  for (const file of TEMPLATE_FILES) {
+    const raw = fs.readFileSync(path.join(TEMPLATES_DIR, file), "utf8");
+    const yaml = file === "project.yaml";
+    const esc = (v) => (yaml ? yamlEscape(v) : String(v).replace(/[\r\n]+/g, " "));
+    const values = {
+      name: esc(params.name || "Meu Projeto"),
+      mode,
+      stacks: yaml
+        ? (stacksArr.length ? stacksArr.map((x) => `  - ${x}`).join("\n") : "  # core-only")
+        : (stacksArr.length ? stacksArr.join(", ") : "core-only"),
+      build: esc(build),
+      test: esc(params.test || "npm test"),
+      lint: esc(params.lint || "")
+    };
+    out[file] = raw.replace(/\{\{(name|mode|stacks|build|test|lint)\}\}/g, (_, k) => values[k]);
+  }
+  return out;
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let data = "";
@@ -571,15 +606,38 @@ function openBrowser(url) {
   } catch (_) {}
 }
 
+function checkRequestSecurity(req, token) {
+  const port = req.socket.localPort;
+  const host = String(req.headers.host || "");
+  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return "Host não permitido.";
+  const origin = req.headers.origin;
+  if (origin !== undefined && origin !== `http://127.0.0.1:${port}`) return "Origin não permitido.";
+  if (MUTATING_METHODS.has(req.method)) {
+    const given = Buffer.from(String(req.headers["x-studio-token"] || ""));
+    const expected = Buffer.from(token);
+    if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return "Token do Studio ausente ou inválido.";
+    if (!/^application\/json\s*(;|$)/i.test(String(req.headers["content-type"] || ""))) return "Content-Type deve ser application/json.";
+  }
+  return null;
+}
+
 function createStudioServer() {
+  const token = crypto.randomBytes(24).toString("hex");
   return http.createServer(async (req, res) => {
     const parsedUrl = new URL(req.url, "http://127.0.0.1");
     const pathname = parsedUrl.pathname;
 
+    const denied = checkRequestSecurity(req, token);
+    if (denied) {
+      sendJson(res, 403, { error: denied });
+      return;
+    }
+
     try {
       // Static SPA
       if (req.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
-        const html = fs.readFileSync(STUDIO_HTML, "utf8");
+        const inject = `<script>window.STUDIO_TOKEN=${JSON.stringify(token)};</script>`;
+        const html = fs.readFileSync(STUDIO_HTML, "utf8").replace("<head>", () => `<head>${inject}`);
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         res.end(html);
         return;
@@ -588,6 +646,16 @@ function createStudioServer() {
       // Inventory + Guardrails
       if (req.method === "GET" && pathname === "/api/inventory") {
         sendJson(res, 200, buildInventory());
+        return;
+      }
+
+      // Templates de projeto (arquivos em templates/)
+      if (req.method === "GET" && pathname === "/api/templates") {
+        const q = parsedUrl.searchParams;
+        sendJson(res, 200, renderTemplates({
+          name: q.get("name"), mode: q.get("mode"), stacks: q.get("stacks"),
+          build: q.get("build"), test: q.get("test"), lint: q.get("lint")
+        }));
         return;
       }
 
