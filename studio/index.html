@@ -868,6 +868,24 @@
             </div>
           </div>
 
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-header">
+              <h2>Trocar o Modo de IA (via IA)</h2>
+              <span class="badge badge-info">Cole o prompt na IA, na raiz do projeto</span>
+            </div>
+            <div class="form-grid">
+              <div>
+                <label class="field-label">Modo de destino</label>
+                <select id="sw-mode" onchange="renderModeSwitch()">
+                  <option value="claude">claude (solo)</option>
+                  <option value="gemini">gemini (solo)</option>
+                  <option value="multi-ia">multi-ia</option>
+                </select>
+              </div>
+            </div>
+            <div id="sw-output"></div>
+          </div>
+
           <div id="ops-telemetry-cards" style="display:none;margin-bottom:16px;"></div>
 
           <div class="card">
@@ -1119,6 +1137,7 @@
       renderStackSelectors();
       renderGreenfield();
       renderBrownfield();
+      renderModeSwitch();
       renderWorkerGuide();
 
       if (keepSelected && state.selectedPath) {
@@ -1610,7 +1629,7 @@ Contexto inicial do produto:
       const firstChangePrompt = `Vamos iniciar a Fatia 01 do projeto "${name}".
 Siga rigorosamente o fluxo OpenSpec SDD do ai-kit:
 - Se houver ambiguidade de regra de negócio ou decisão técnica aberta, rode primeiro \`openspec-explore\`.
-- Se o escopo já estiver fechado, rode \`openspec-propose\` (já incluindo frontmatter de \`risk\`, critérios de aceite travados em \`design.md\`, \`tasks.md\` em Blocos Atômicos e a revisão automática read-only \`revisar-proposta\`).
+- Se o escopo já estiver fechado, rode \`openspec-propose\` (já incluindo frontmatter de \`risk\`, critérios de aceite travados em \`design.md\`, \`tasks.md\` em Blocos Atômicos, e encerra com \`revisar-proposta\` em subagente de contexto limpo). Depois, escolha quais bloqueantes/importantes/sugestões aplicar via \`openspec-update-change\` (que revisa de novo) ou aprove.
 - Pare após entregar \`revisao-proposta.md\` aguardando minha aprovação explícita antes de ir para \`/aplicar-change\`.`;
 
       const dailyFlow = `# Fluxo Diário Seguro (Zero Vibe-Coding)
@@ -1629,6 +1648,63 @@ Siga rigorosamente o fluxo OpenSpec SDD do ai-kit:
         codeCard(5, "Prompt 2 — Disparar a 1ª Change", "Colar no Planejador (T1)", firstChangePrompt),
         codeCard(6, "Resumo do Ciclo Diário (Referência Rápida)", "SDD v2.1", dailyFlow)
       ].join("");
+    }
+
+    function renderModeSwitch() {
+      const mode = document.getElementById("sw-mode").value;
+      const multi = mode === "multi-ia";
+      const [keep, drop] = mode === "gemini" ? [".agent", ".claude"] : [".claude", ".agent"];
+      const scope = multi
+        ? "As duas IAs ficam. Descubra qual pasta (.claude/ ou .agent/) já existe: ela é a ORIGEM do conteúdo próprio do projeto, que a outra também precisa passar a ter."
+        : `Fica somente ${keep}/. A ORIGEM é ${drop}/, que vai deixar de existir: nada de útil que esteja lá pode se perder.`;
+
+      const inventory = `Inventarie TODO o conteúdo próprio do projeto, não só skills:
+- skills, rules (inclusive rules/dominio/), subagentes, workflows, templates, hooks, scripts e permissões em .claude/ e .agent/;
+- AGENTS.md, CLAUDE.md, GEMINI.md, .cursorrules, .github/copilot-instructions.md;
+- edições locais em arquivos "managed-by: ai-kit" (o sync sobrescreve e o --prune apaga);
+- referências à pasta ou à IA antiga em .ai/project.yaml (reviewers, paths), .ai/modelos.md, docs/ e openspec/config.yaml.`;
+
+      const mergeRules = `Regras da migração:
+- Entregue uma tabela com cada item encontrado e o destino: mover, adaptar, mesclar, já coberto pelo kit ou descartar (com o motivo). Nenhum item pode ficar sem linha.
+- Adapte frontmatter, caminhos e nomes de ferramentas ao formato da IA de destino. Se um recurso não tiver equivalente (hook, subagente, permissão), diga isso e proponha como preservar o comportamento.
+- Não edite arquivos "managed-by: ai-kit": customização vai para um arquivo próprio do projeto, sem esse marcador.
+- Não amplie permissões nem mude hooks sem me mostrar antes.
+- Se houver conflito entre duas versões, pergunte.
+- Não altere código da aplicação.`;
+
+      const finish = `Mostre a tabela e o git diff e PARE. Somente depois da minha aprovação:
+- rode "ai-kit sync --prune --dry-run --target ." e confira a lista de remoções contra a tabela;
+- rode "ai-kit sync --prune --target .";${multi ? "" : `
+- apague o que sobrou da configuração antiga e já foi migrado ou descartado na tabela;`}
+- rode "ai-kit doctor --strict --target ." e corrija o que for da migração;
+- resuma o que foi migrado, o que foi descartado e o que ficou pendente. Não faça commit nem merge sem eu pedir.`;
+
+      const switchPrompt = `Troque o modo de IA deste projeto para "${mode}". Conduza o processo inteiro: você roda os comandos do ai-kit e faz a parte de interpretação.
+${scope}
+
+1. Confira que não há alterações pendentes no git nem change aberta (se houver, pare e avise). Crie a branch chore/ai-mode-${mode}.
+2. Antes de qualquer sync, rode "ai-kit doctor --drift --target ." e anote as edições locais.
+3. ${inventory}
+Copie para .ai-kit-backup/ o que estiver fora do git.
+4. Ajuste ai.mode para ${mode} em .ai/project.yaml. Rode "ai-kit sync --dry-run --target ." e depois "ai-kit sync --target ." (SEM --prune nesta etapa, para os originais continuarem disponíveis).
+5. Migre o conteúdo próprio${multi ? " para as duas pastas" : ` para ${keep}/`}.
+${mergeRules}
+6. ${finish}`;
+
+      const repairPrompt = `Este projeto já passou de multi-ia para "${mode}" com uma versão antiga do ai-kit, sem aproveitar o conteúdo da outra IA. Recupere o que se perdeu e deixe o projeto de acordo com o ai-kit atual.
+Fica somente ${keep}/. A IA removida usava ${drop}/.
+
+1. Confira que não há alterações pendentes no git (se houver, pare e avise). Crie a branch chore/ajuste-mono-ia.
+2. Recupere a versão antiga SEM restaurá-la no projeto: use "git log --diff-filter=D --name-only -- ${drop} GEMINI.md CLAUDE.md" para achar os commits e "git show <commit>^:<arquivo>" para ler. Veja também .ai-kit-backup/, git stash list, outras branches e o que ainda existir em ${drop}/. Informe o que não for recuperável.
+3. ${inventory}
+4. Confirme ai.mode: ${mode} em .ai/project.yaml e rode "ai-kit doctor --drift --target .". Depois rode "ai-kit sync --target ." (SEM --prune nesta etapa), que passa a gerar em ${keep}/ as skills do kit que eram da outra IA.
+5. Compare o conteúdo antigo com o atual e migre para ${keep}/ só o que ainda faz sentido e não existe.
+${mergeRules}
+6. ${finish}`;
+
+      const cards = [codeCard(1, "Prompt — Trocar o modo de IA", "Colar na IA", switchPrompt)];
+      if (!multi) cards.push(codeCard(2, "Prompt — Ajustar projeto que já virou mono-IA", "Recupera o que se perdeu", repairPrompt));
+      document.getElementById("sw-output").innerHTML = cards.join("");
     }
 
     function renderBrownfield() {

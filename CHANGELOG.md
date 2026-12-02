@@ -10,7 +10,10 @@ Refactor v2.3: fluxo de change com três paradas humanas, Worker com roteador po
 - **Hooks:** mais leves, com log em `.tmp/` e proteção de comandos Bash.
 - **Rules e skills:** enxutas; template de `handoff.md` copiado para `.claude/templates/` e `.agent/templates/`.
 - **Worker:** roteador por `handoff.md` (frontmatter), aprovações (`ai-kit worker approve`), autocorreção limitada por `automation.max_auto_fix` e retomada pós-cota.
+- **Revisão da proposta:** `openspec-propose` e `openspec-update-change` terminam rodando `revisar-proposta` em subagente de contexto limpo, em qualquer canal (CLI, IDE ou Telegram). Ajustes da proposta nunca são automáticos: o usuário escolhe o que aplicar (botão `🛠 Aplicar ajustes` no Telegram) ou aprova. `max_auto_fix` passa a valer só para a homologação.
+- **Aplicar change (dono do verde):** `aplicar-change` e `implementar-bloco` não pausam mais por teste antigo desatualizado pelo design nem por falha fora do escopo: atualizam o esperado/corrigem a causa e registram em `entrega.md` (nova seção "Testes e código fora do escopo ajustados"). `BLOQUEADO` fica só para spec/design contraditórios, regra ambígua ou pacote novo. O Gate de Entrada deixa de pedir aprovação quando o `handoff.md` registra a revisão da proposta sem bloqueantes; rodar o comando é a aprovação.
 - **Sync e doctor:** settings por composição, parser de YAML sem dependências, lock de arquivos gerenciados e `ai-kit doctor --drift`.
+- **Modo único (`claude` ou `gemini`):** o sync passa a gerar também as skills do kit que eram da outra IA e, se sobrarem arquivos do projeto na pasta antiga, as lista em um aviso. O Studio ganha os prompts de troca de modo e de ajuste de projetos que já viraram mono-IA.
 - **Studio:** token, validação de `Origin`/`Host` e templates em arquivos.
 - **Fechamento:** `ai-kit close <change>` faz gates, archive, commit, merge `--no-ff`, push e remoção do worktree.
 - **Testes:** `npm test` com `node --test` cobrindo hooks, telemetria, YAML, roteador, sync, lint-diff e Studio.

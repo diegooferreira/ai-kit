@@ -812,6 +812,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       RUNNING: "🟢 RODANDO (Worker)",
       WAITING_USER_INPUT: "🟡 PARADO (Aguardando sua resposta)",
       WAITING_APPROVAL: "🟠 PARADO (Aguardando aprovação)",
+      WAITING_ADJUSTMENTS: "🟡 PARADO (Aguardando os ajustes a aplicar)",
       WAITING_PC_APPROVAL: "🔴 PARADO (Risco HIGH — revisar no PC)",
       PAUSED: "⏸ PARADO (Pausado)",
       PAUSED_QUOTA: "⏳ PARADO (Cota esgotada)",
@@ -897,8 +898,11 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
     if (run.status === "INTERRUPTED" || run.status === "PAUSED" || run.status === "PAUSED_QUOTA" || run.status === "BLOCKED") {
       return [row1, [{ text: "▶ Retomar via handoff", callback_data: `resume:${projectId}` }]];
     }
-    if (run.status === "WAITING_APPROVAL") {
-      return [row1, [{ text: "✅ Aprovar Spec e Implementar", callback_data: `approve:${projectId}` }]];
+    if (run.status === "WAITING_APPROVAL" || run.status === "WAITING_ADJUSTMENTS") {
+      return [row1, [
+        { text: "✅ Aprovar Spec e Implementar", callback_data: `approve:${projectId}` },
+        { text: "🛠 Aplicar ajustes", callback_data: `adjust:${projectId}` }
+      ]];
     }
     if (run.status === "WAITING_HUMAN") {
       return [row1, [{ text: "✅ Itens humanos validados", callback_data: `validated:${projectId}` }]];
@@ -1024,6 +1028,8 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
         const run = this.getRun(proj.id);
         if (run.status === "WAITING_USER_INPUT") {
           await this.continueExploreWithAnswer(proj, text);
+        } else if (run.status === "WAITING_ADJUSTMENTS") {
+          await this.applyProposalAdjustments(proj, text);
         }
       }
       return;
@@ -1208,6 +1214,11 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
     if (action === "approve") {
       const refusal = await this.approveFromTelegram(proj);
       await this.tg.answerCallback(cb.id, refusal || "Spec aprovada! Iniciando /aplicar-change...", Boolean(refusal));
+      return;
+    }
+    if (action === "adjust") {
+      const refusal = await this.requestAdjustments(proj);
+      await this.tg.answerCallback(cb.id, refusal || "Responda no tópico com os ajustes a aplicar.", Boolean(refusal));
       return;
     }
     if (action === "validated") {
@@ -1418,7 +1429,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       run.approved = null;
       run.pcApprovedHighRisk = false;
       run.resumeAt = null;
-      run.attempts = { propose_fix: 0, apply_fix: 0 };
+      run.attempts = { apply_fix: 0 };
     }
     run.changeName = changeName;
     run.worktreePath = wt.worktreePath;
@@ -1495,6 +1506,38 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
     }
   }
 
+  // Ajustes da proposta: o usuário escolhe no relatório da revisão; o update-change termina revisando de novo em subagente limpo.
+  async requestAdjustments(proj) {
+    const run = this.getRun(proj.id);
+    if (!["WAITING_APPROVAL", "WAITING_PC_APPROVAL"].includes(run.status)) return "Esta proposta não está aguardando decisão.";
+    run.status = "WAITING_ADJUSTMENTS";
+    run.lastSummary = "Aguardando os ajustes a aplicar na proposta.";
+    this.persist();
+    await this.refreshCard(proj.id, false);
+    await this.tg.sendMessage(
+      this.chatId,
+      `🛠 Quais ajustes aplicar em ${run.changeName}? Responda aqui em texto.\nEx.: "bloqueantes e importantes", "tudo", "B1, I2 e a sugestão de nomenclatura" ou instruções livres.`,
+      { threadId: proj.threadId }
+    );
+    return null;
+  }
+
+  async applyProposalAdjustments(proj, userChoice) {
+    try {
+      const run = this.getRun(proj.id);
+      // Proposta alterada invalida aprovação anterior
+      run.approved = null;
+      run.pcApprovedHighRisk = false;
+      this.persist();
+      this.patchHandoff(run, { approved: "no" });
+      await this.runStep(proj, stepFor("openspec-update-change"), {
+        extra: ["Ajustes escolhidos pelo usuário (aplique somente estes):", "---", userChoice, "---"].join("\n")
+      });
+    } catch (err) {
+      await this.tg.sendMessage(this.chatId, `❌ Erro ao aplicar ajustes: ${err.message}`, { threadId: proj.threadId });
+    }
+  }
+
   async startHomologar(proj) {
     const run = this.getRun(proj.id);
     if (!run.changeName || !run.worktreePath) {
@@ -1551,7 +1594,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       const cur = fm.attempts && typeof fm.attempts === "object" ? fm.attempts : {};
       const saved = run.attempts && typeof run.attempts === "object" ? run.attempts : {};
       const pick = (k) => Math.max(Number.parseInt(cur[k], 10) || 0, Number.parseInt(saved[k], 10) || 0);
-      const attempts = { propose_fix: pick("propose_fix"), apply_fix: pick("apply_fix") };
+      const attempts = { apply_fix: pick("apply_fix") };
       attempts[d.fix] += 1;
       run.attempts = attempts;
       this.persist();
@@ -1699,7 +1742,8 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
         run.lastSummary = "Risco HIGH: aprovação só pelo PC.";
         this.persist();
         await this.refreshCard(proj.id, false);
-        await send(`🔴 PROPOSTA DE RISCO ALTO (${run.changeName})\nAprovação pelo celular está DESABILITADA.\n\nRevisão: ${review.summary}\nWorktree: ${run.worktreePath}\n\nRevise proposal.md/design.md no monitor e, se aprovado, rode no PowerShell:\nai-kit worker approve ${proj.id}`);
+        await send(`🔴 PROPOSTA DE RISCO ALTO (${run.changeName})\nAprovação pelo celular está DESABILITADA.\n\nRevisão: ${review.summary}\nWorktree: ${run.worktreePath}\n\nRevise proposal.md/design.md no monitor e, se aprovado, rode no PowerShell:\nai-kit worker approve ${proj.id}\n\nAjustes na proposta podem ser pedidos daqui.`,
+          [[{ text: "🛠 Aplicar ajustes", callback_data: `adjust:${proj.id}` }]]);
         return;
       }
       run.status = "WAITING_APPROVAL";
@@ -1708,10 +1752,13 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
       await this.refreshCard(proj.id, false);
       await send(
         `📋 ${d.motivo}\nChange: ${run.changeName} | Risco: ${risk.toUpperCase()}\n\nRevisão: ${review.summary}\n\n${snippet().slice(0, 2000)}`,
-        [[
-          { text: "✅ Aprovar Spec e Implementar", callback_data: `approve:${proj.id}` },
-          { text: "⏸ Pausar", callback_data: `reject:${proj.id}` }
-        ]]
+        [
+          [
+            { text: "✅ Aprovar Spec e Implementar", callback_data: `approve:${proj.id}` },
+            { text: "🛠 Aplicar ajustes", callback_data: `adjust:${proj.id}` }
+          ],
+          [{ text: "⏸ Pausar", callback_data: `reject:${proj.id}` }]
+        ]
       );
       return;
     }
@@ -1772,7 +1819,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
 
   async approveFromTelegram(proj) {
     const run = this.getRun(proj.id);
-    if (run.status !== "WAITING_APPROVAL") return "Esta proposta não está aguardando aprovação mobile.";
+    if (!["WAITING_APPROVAL", "WAITING_ADJUSTMENTS"].includes(run.status)) return "Esta proposta não está aguardando aprovação mobile.";
     if (this.currentRisk(run) === "high") return "Bloqueado: risco ALTO exige aprovação no PC.";
     run.approved = "telegram";
     this.persist();
@@ -1788,7 +1835,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
     const proj = { id: projectId, ...raw };
     const run = this.getRun(projectId);
     if (!run.changeName || !run.worktreePath) return { ok: false, message: `Nenhuma change ativa em ${projectId}.` };
-    if (!["WAITING_PC_APPROVAL", "WAITING_APPROVAL"].includes(run.status)) {
+    if (!["WAITING_PC_APPROVAL", "WAITING_APPROVAL", "WAITING_ADJUSTMENTS"].includes(run.status)) {
       return { ok: false, message: `Change "${run.changeName}" não está aguardando aprovação (status ${run.status}).` };
     }
     run.approved = "pc";

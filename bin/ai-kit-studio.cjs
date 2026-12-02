@@ -202,11 +202,14 @@ function computeGuardrails() {
   };
   const filterHook = readRel("core/.claude/hooks/filtrar-saida-testes.cjs");
   const filterCode = stripJsComments(filterHook);
-  const hasAutoAllow = /\bpermissionDecision\s*:\s*["']allow["']/.test(filterCode);
+  // v2.3: allow só é emitido se o comando casa com permissions.allow e não casa com deny/ask
+  const allowDerived = filterCode.includes("casaPermissao(comando, carregarRegras(\"allow\"))")
+    && filterCode.includes("carregarRegras(\"deny\")");
+  const hasAutoAllow = /\bpermissionDecision\s*:\s*["']allow["']/.test(filterCode) && !allowDerived;
   const bridgeHook = readRel("core/.claude/hooks/worker-bridge.cjs");
   const protectHook = readRel("core/.claude/hooks/proteger-arquivos.cjs");
-  const verifyHook = readRel("core/.claude/hooks/verificar-regras.cjs");
-  const settingsRaw = readRel("core/.claude/settings.json");
+  const verifyHook = readRel("core/.claude/hooks/verificar-regras.cjs") + readRel("core/.claude/hooks/regras-mecanicas.cjs");
+  const settingsRaw = readRel("core/.claude/settings.base.json");
   const testesRule = readRel("core/.claude/rules/geral/testes.md");
   const cliRaw = readRel("bin/ai-kit.cjs");
   const sharedRetomar = fs.existsSync(path.join(KIT_ROOT, "core/shared/skills/retomar-change/SKILL.md"));
@@ -220,15 +223,15 @@ function computeGuardrails() {
   return [
     {
       id: "no-bypass-filter",
-      title: "Filtro de testes sem auto-allow e sem bypass composto",
+      title: "Filtro de testes com allow derivado e sem bypass composto",
       ok: Boolean(filterCode) && !hasAutoAllow && filterCode.includes("encontrarFiltroSeguro"),
-      detail: "filtrar-saida-testes.cjs bloqueia comandos compostos (;, |, ||, subshell) e respeita permissions.deny."
+      detail: "filtrar-saida-testes.cjs bloqueia comandos compostos (;, |, ||, subshell) e só libera o que já casa com permissions.allow, respeitando deny/ask."
     },
     {
       id: "anti-sabotage-tests",
       title: "Trava anti-sabotagem de testes e supressões",
       ok: verifyHook.includes("countAssertions") && verifyHook.includes("eslint-disable"),
-      detail: "verificar-regras.cjs detecta .skip/only, @ts-ignore, eslint-disable, #pragma disable e queda de assertions."
+      detail: "verificar-regras.cjs (via regras-mecanicas.cjs) detecta .skip/only, @ts-ignore, eslint-disable, #pragma disable e queda de assertions."
     },
     {
       id: "protect-edit-multiedit",

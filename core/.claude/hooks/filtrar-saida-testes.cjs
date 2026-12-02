@@ -141,11 +141,15 @@ function encontrarFiltroSeguro(comando) {
 }
 
 function construirComandoFiltrado(comandoOriginal, padraoGrep) {
-  const arquivoLog = "\"$CLAUDE_PROJECT_DIR/.tmp/logs/saida-$$.log\"";
+  // Caminho resolvido aqui: CLAUDE_PROJECT_DIR existe no processo do hook, mas pode estar vazia
+  // no shell que executa o comando (o log iria para /.tmp/logs).
+  const dirProjeto = (process.env.CLAUDE_PROJECT_DIR || process.cwd()).replace(/\\/g, "/").replace(/'/g, "'\\''");
+  const dirLogs = `'${dirProjeto}/.tmp/logs'`;
+  const arquivoLog = `${dirLogs}/"saida-$$.log"`;
   const comandoEscapado = comandoOriginal.replace(/'/g, "'\\''");
   const padraoEscapado = padraoGrep.replace(/'/g, "'\\''");
   return [
-    `mkdir -p "$CLAUDE_PROJECT_DIR/.tmp/logs"`,
+    `mkdir -p ${dirLogs}`,
     `log=${arquivoLog}`,
     `bash -c '${comandoEscapado}' > "$log" 2>&1`,
     "codigo_saida=$?",

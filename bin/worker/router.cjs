@@ -247,12 +247,8 @@ function decideNext(handoff, automation, run) {
   const skill = nextSkill(handoff);
   if (!skill) return stop("blocked", `Handoff sem next válido em ${stage}.`);
 
-  if (skill === "openspec-update-change") {
-    if (attemptsOf(handoff, "propose_fix", r) >= maxFix) {
-      return breaker(`Revisão com bloqueantes após ${maxFix} correção(ões) automática(s) — decisão humana.`);
-    }
-    return step(skill, { fix: "propose_fix" });
-  }
+  // Ajustes da proposta nunca são automáticos: o humano escolhe o que aplicar do relatório da revisão.
+  if (skill === "openspec-update-change") return approvalGate(risk);
 
   if (skill === "aplicar-change" && !isApproved(handoff, r, risk)) return approvalGate(risk);
 

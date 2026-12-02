@@ -186,3 +186,16 @@ test("worker-bridge: evento comum com worker inacessível retorna {}", () => {
     { AI_KIT_WORKER_URL: "http://127.0.0.1:1", AI_KIT_WORKER_TOKEN: "t" });
   assert.strictEqual(r.stdout, "{}");
 });
+
+test("filtrar-saida-testes: caminho do log é absoluto, sem depender de $CLAUDE_PROJECT_DIR no shell", () => {
+  const dir = tmpDir("fst-log");
+  try {
+    write(path.join(dir, ".claude", "settings.json"), JSON.stringify({ permissions: { allow: ["Bash(npm test)"] } }));
+    const r = runHook("filtrar-saida-testes.cjs",
+      { tool_name: "Bash", tool_input: { command: "npm test" } },
+      { CLAUDE_PROJECT_DIR: dir, USERPROFILE: dir, HOME: dir });
+    const cmd = decision(r).updatedInput.command;
+    assert.doesNotMatch(cmd, /\$CLAUDE_PROJECT_DIR/);
+    assert.ok(cmd.includes(dir.replace(/\\/g, "/") + "/.tmp/logs"));
+  } finally { rmDir(dir); }
+});

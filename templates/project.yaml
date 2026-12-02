@@ -20,7 +20,7 @@ paths:
 
 automation:
   explore: ask            # ask | auto (auto = segue para propose se não houver dúvida bloqueante)
-  max_auto_fix: 1         # rodadas automáticas de correção (proposta e homologação)
+  max_auto_fix: 1         # rodadas automáticas de correção na homologação (proposta nunca é automática)
   close: telegram         # pc | telegram (risk high sempre pc)
   resume_on_quota: true
 

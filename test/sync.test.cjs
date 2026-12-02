@@ -84,3 +84,21 @@ test("sync com project.yaml inválido sai com erro", () => {
     assert.match(r.stderr, /project\.yaml/);
   } finally { rmDir(dir); }
 });
+
+// Arquivo sem marcador nos primeiros 400 caracteres vira "customizado" no próximo sync e é pulado sem --adopt.
+test("todo arquivo gerado pelo sync carrega managed-by: ai-kit no cabeçalho", () => {
+  const dir = tmpDir("marker");
+  try {
+    const stacks = fs.readdirSync(path.join(__dirname, "..", "stacks"), { withFileTypes: true })
+      .filter((e) => e.isDirectory()).map((e) => e.name).join(",");
+    const r = runCli(["sync", "--target", dir, "--mode", "multi-ia", "--stacks", stacks]);
+    assert.strictEqual(r.status, 0, r.stderr);
+    const semMarcador = walk(dir)
+      .filter((f) => !f.startsWith(".ai/"))
+      .filter((f) => {
+        const head = fs.readFileSync(path.join(dir, f), "utf8").slice(0, 400);
+        return !head.includes("managed-by: ai-kit") && !head.includes('"_managedBy": "ai-kit"');
+      });
+    assert.deepStrictEqual(semMarcador, []);
+  } finally { rmDir(dir); }
+});

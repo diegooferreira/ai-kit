@@ -542,7 +542,33 @@ function buildSyncPlan(mode, stacks, cfg) {
     for (const f of walkFiles(sharedSrc)) add(path.join(".claude", f.rel), fs.readFileSync(f.full, "utf8"));
     addStacks(".claude");
   }
+  // Modo único: a IA que fica recebe também as skills do core da outra.
+  if (mode === "claude") addForeignSkills(".agent", ".claude", add, entries);
+  if (mode === "gemini") addForeignSkills(".claude", ".agent", add, entries);
   return { entries, warnings };
+}
+
+function addForeignSkills(fromDir, toDir, add, entries) {
+  for (const f of walkFiles(path.join(CORE_DIR, fromDir, "skills"))) {
+    const rel = path.join(toDir, "skills", f.rel).replace(/\\/g, "/");
+    if (entries.has(rel)) continue;
+    add(rel, fs.readFileSync(f.full, "utf8").split(`${fromDir}/`).join(`${toDir}/`));
+  }
+}
+
+// Arquivos do projeto (sem managed-by) que ficaram na pasta da IA removida: o sync não os move, só avisa.
+function leftoverNotice(targetRoot, mode) {
+  if (mode !== "claude" && mode !== "gemini") return null;
+  const [from, to] = mode === "claude" ? [".agent", ".claude"] : [".claude", ".agent"];
+  const left = walkFiles(path.join(targetRoot, from))
+    .filter((f) => !isManagedFile(f.full))
+    .map((f) => `${from}/${f.rel.replace(/\\/g, "/")}`);
+  if (left.length === 0) return null;
+  return [
+    `[AVISO] ${from}/ ainda tem arquivos do projeto que a IA em modo ${mode} nao le:`,
+    ...left.map((p) => `  - ${p}`),
+    "Para migrar sem perder nada, use o prompt em: ai-kit studio > Operacoes > Trocar o Modo de IA."
+  ].join("\n");
 }
 
 function applyEntry(rel, content, targetRoot, opts, backupRoot, stats, lockFiles) {
@@ -647,6 +673,8 @@ function runSync(opts) {
   }
 
   console.log(`\nResumo sync: ${stats.created} criado(s), ${stats.updated} atualizado(s), ${stats.unchanged} igual(is), ${stats.skipped} pulado(s), ${stats.backedUp} backup(s), ${stats.pruned} removido(s).`);
+  const notice = leftoverNotice(targetRoot, mode);
+  if (notice) console.log(`\n${notice}`);
   if (!cfg.exists) {
     console.log("Dica: crie .ai/project.yaml, .ai/modelos.md e docs/ antes de rodar ai-kit doctor.");
   }

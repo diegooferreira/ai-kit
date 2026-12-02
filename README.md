@@ -134,7 +134,7 @@ Garanta `.tmp/`, `.ai-kit-backup/` e `.worktrees/` no `.gitignore`, revise o dif
 ```yaml
 automation:
   explore: ask            # ask | auto (auto segue para propose se não houver dúvida bloqueante)
-  max_auto_fix: 1         # rodadas automáticas de correção (proposta e homologação)
+  max_auto_fix: 1         # rodadas automáticas de correção na homologação (proposta nunca é automática)
   close: telegram         # pc | telegram (risk high sempre pc)
   resume_on_quota: true
 commands:
@@ -160,6 +160,8 @@ roots:                    # preenche {{roots.x}} nos globs das stacks
 Todas as chaves acima são opcionais. Sem o bloco `automation:`, o Worker usa os padrões `explore: ask`, `max_auto_fix: 1`, `close: telegram` e `resume_on_quota: true`; declare-o só para mudar esse comportamento. O `doctor --strict` valida tipo e valor das chaves presentes. Modelo completo em `templates/project.yaml`.
 
 O `ai-kit sync` nunca cria nem altera o `.ai/project.yaml`: ele só o lê.
+
+> **Passar de `multi-ia` para uma única IA:** use o prompt em `ai-kit studio` > **Operações** > **Trocar o Modo de IA**. Ele serve nos dois sentidos e também ajusta projetos que já viraram mono-IA. As skills do kit que eram da outra IA passam a ser geradas na pasta da IA que ficou. Skills e regras próprias do projeto não são movidas nem apagadas: o sync as lista, e a migração delas é feita pelo prompt.
 
 ### 4.2 Migrar um projeto que já usa o ai-kit para a v2.3
 
@@ -207,7 +209,7 @@ Todo o fluxo é automático, exceto **três paradas humanas**:
 2. **Aprovação da proposta** — feita no Telegram pelo botão `[✅ Aprovar Spec e Implementar]`. Propostas com `risk: high` só são aprovadas no PC com `ai-kit worker approve <slug>`.
 3. **Homologação humana** — o botão **`✅ Itens humanos validados`** no Telegram dispara o fechamento (`concluir-change` → `ai-kit close`). Para `risk: high`, o fechamento é feito no PC.
 
-Falhas de build, teste ou revisão recebem correção automática até `automation.max_auto_fix`. Além desse limite, a change vai para `status: BLOQUEADA` com `gate: human`, e o Worker avisa no tópico.
+Falhas de build ou teste na homologação recebem correção automática até `automation.max_auto_fix`. Achados da revisão da proposta nunca são corrigidos sozinhos: o card mostra o resumo e oferece **✅ Aprovar** ou **🛠 Aplicar ajustes** (você responde no tópico com o que aplicar, e a proposta é revisada de novo). Além desse limite, a change vai para `status: BLOQUEADA` com `gate: human`, e o Worker avisa no tópico.
 
 ---
 
@@ -219,7 +221,7 @@ Falhas de build, teste ou revisão recebem correção automática até `automati
 |---|---|
 | `/fila` | Lista as próximas fatias pendentes em `docs/fila` ou `docs/plano.md`. |
 | `/explorar <slug>` | Cria `git worktree` e roda `openspec-explore`; responda dúvidas em texto livre no tópico. |
-| `/iniciar <slug>` | Cria `git worktree`, roda `openspec-propose` + `revisar-proposta` e envia resumo + botão `[✅ Aprovar Spec e Implementar]`. |
+| `/iniciar <slug>` | Cria `git worktree`, roda `openspec-propose` (que termina com `revisar-proposta` em subagente limpo) e envia o resumo da revisão + botões `[✅ Aprovar Spec e Implementar]` e `[🛠 Aplicar ajustes]`. |
 | `/status` ou `[↻ Atualizar]` | Consulta o SO na hora: PID vivo, subagente ativo, último evento, cota 5h/7d do Claude e arquivos no worktree. |
 | `[✅ Permitir 1x]` / `[❌ Negar]` | Aprovação síncrona fail-closed (timeout 15 min) quando o Claude precisa rodar algo fora da whitelist do `settings.json`. |
 | `/homologar` | Roda a homologação da change e `ai-kit telemetry`, e estaciona em **`🧪 PARADO (Itens humanos a validar)`**. |

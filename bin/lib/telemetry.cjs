@@ -60,12 +60,15 @@ function collectDiff(targetRoot) {
     if (fs.existsSync(realIndex)) fs.copyFileSync(realIndex, tmpIndex);
     else if (hasHead) git(["read-tree", "HEAD"], targetRoot, env);
 
+    // Excludes só no diff: no `add`, um exclude que nomeia caminho ignorado (ex.: .tmp/ no
+    // .gitignore) faz o git abortar com "paths are ignored".
+    const addPathspec = ["--", "."];
     const pathspec = ["--", ".", ...DIFF_EXCLUDES];
     const diffFlags = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
     const run = (args) => git(["-c", "core.quotepath=false", ...args], targetRoot, env);
 
     if (hasHead) {
-      run(["add", "-A", "-N", ...pathspec]);
+      run(["add", "-A", "-N", ...addPathspec]);
       return {
         head,
         hasHead,
@@ -73,7 +76,7 @@ function collectDiff(targetRoot) {
         stat: run(["diff", "HEAD", "--stat", "--no-color", ...pathspec]).trim()
       };
     }
-    run(["add", "-A", ...pathspec]);
+    run(["add", "-A", ...addPathspec]);
     return {
       head,
       hasHead,

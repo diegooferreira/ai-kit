@@ -11,7 +11,7 @@ const APLICAR = { stage: "04-aplicar", next: { stage: "05-homologar", ia: "agy",
 const H = (over) => ({
   change: "x", stage: "02-propor", status: "EM_ANDAMENTO", gate: "none",
   next: { stage: "03-revisar", ia: "agy", skill: "revisar-proposta" },
-  risk: "low", approved: "no", attempts: { propose_fix: 0, apply_fix: 0 }, ...over
+  risk: "low", approved: "no", attempts: { apply_fix: 0 }, ...over
 });
 
 test("decideNext: handoff ausente ou stage inválido bloqueia", () => {
@@ -89,12 +89,12 @@ test("decideNext: regressão para aplicar respeita circuit breaker max_auto_fix"
   assert.strictEqual(decideNext(base, { max_auto_fix: 1 }, { ...run, attempts: { apply_fix: 1 } }).breaker, true);
 });
 
-test("decideNext: correção da proposta além do limite vira BLOQUEADA; next.ia humano para", () => {
+test("decideNext: ajuste da proposta nunca é automático; next.ia humano para", () => {
   const rev = H({ stage: "03-revisar", status: "PRONTO", next: { stage: "02-propor", ia: "agy", skill: "openspec-update-change" } });
-  assert.strictEqual(decideNext(rev, { max_auto_fix: 1 }).fix, "propose_fix");
-  const d = decideNext({ ...rev, attempts: { propose_fix: 1 } }, { max_auto_fix: 1 });
-  assert.strictEqual(d.gate, "blocked");
-  assert.strictEqual(d.breaker, true);
+  assert.strictEqual(decideNext(rev, { max_auto_fix: 3 }).gate, "approval");
+  assert.strictEqual(decideNext({ ...rev, risk: "high" }, { max_auto_fix: 3 }).gate, "approval_pc");
+  const aguardando = H({ stage: "03-revisar", status: "AGUARDANDO_HUMANO", gate: "human", next: { stage: "02-propor", ia: "humano", skill: "openspec-update-change" } });
+  assert.strictEqual(decideNext(aguardando, {}).gate, "approval");
   const humano = H({ stage: "02-propor", status: "PRONTO", next: { stage: "03-revisar", ia: "humano", skill: "revisar-proposta" } });
   assert.strictEqual(decideNext(humano, {}).gate, "blocked");
 });
@@ -115,15 +115,16 @@ test("parseFrontmatter e patchHandoffFrontmatter", () => {
   const dir = tmpDir("router");
   try {
     const f = path.join(dir, "handoff.md");
-    write(f, "---\nchange: x\nstage: 02-propor\nstatus: EM_ANDAMENTO\nnext: { stage: 03-revisar, ia: agy, skill: revisar-proposta }\nattempts: { propose_fix: 0, apply_fix: 0 }\n---\n## Corpo\n");
+    write(f, "---\nchange: x\nstage: 02-propor\nstatus: EM_ANDAMENTO\nnext: { stage: 03-revisar, ia: agy, skill: revisar-proposta }\nattempts: { apply_fix: 0 }\n---\n## Corpo\n");
     const fm = router.readHandoffFrontmatter(f);
     assert.strictEqual(fm.stage, "02-propor");
     assert.deepStrictEqual(fm.next, { stage: "03-revisar", ia: "agy", skill: "revisar-proposta" });
-    router.patchHandoffFrontmatter(f, { status: "PRONTO", attempts: { apply_fix: 1 }, approved: "telegram" });
+    router.patchHandoffFrontmatter(f, { status: "PRONTO", attempts: { apply_fix: 1 }, approved: "telegram", next: { ia: "claude" } });
     const after = router.readHandoffFrontmatter(f);
     assert.strictEqual(after.status, "PRONTO");
     assert.strictEqual(after.approved, "telegram");
     assert.strictEqual(String(after.attempts.apply_fix), "1");
-    assert.strictEqual(String(after.attempts.propose_fix), "0");
+    // Mapa parcial faz merge: preserva as chaves não informadas.
+    assert.deepStrictEqual(after.next, { stage: "03-revisar", ia: "claude", skill: "revisar-proposta" });
   } finally { rmDir(dir); }
 });

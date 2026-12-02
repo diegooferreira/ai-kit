@@ -1,3 +1,4 @@
+<!-- managed-by: ai-kit -->
 # Entrega: <change>
 
 Status: pronta para arquivar | bloqueada: <motivo>
@@ -9,6 +10,9 @@ Telemetria: <Test_integrity OK/ALERTA | Sensitive_touched: nenhum ou lista>
 
 ## Testes
 - <saída literal do último rodar-testes + SEM SUÍTE aceitos>
+
+## Testes e código fora do escopo ajustados
+- <nenhum | arquivo — o que foi ajustado e por quê (teste desatualizado pelo design, ou falha anterior corrigida)>
 
 ## Revisões
 - revisar-codigo: <sem pendências | resumo>

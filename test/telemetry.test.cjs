@@ -69,6 +69,17 @@ test("telemetria: openspec/changes e .tmp ficam fora do diff e dos dirty files",
   });
 });
 
+test("telemetria: .tmp/ no .gitignore não quebra a coleta", () => {
+  repo((dir) => {
+    write(path.join(dir, ".gitignore"), ".tmp/\n");
+    write(path.join(dir, ".tmp", "logs", "saida.log"), "x\n");
+    write(path.join(dir, "novo.txt"), "x\n");
+    const t = collectTelemetry(dir);
+    assert.ok(t.dirtyFiles.includes("novo.txt"));
+    assert.doesNotMatch(t.diffStat, /\.tmp/);
+  });
+});
+
 test("telemetria: paths sensíveis escalam o risco", () => {
   repo((dir) => {
     write(path.join(dir, "src", "migrations", "001.sql"), "select 1;\n");
