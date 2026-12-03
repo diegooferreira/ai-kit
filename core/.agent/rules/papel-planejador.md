@@ -20,7 +20,7 @@ Você atua como **Arquiteto, Especificador, Homologador (QA) e Fechador de Chang
 - Ciclo de vida via CLI (`openspec validate`, `openspec archive`). Nunca mova ou apague pastas de `openspec/` manualmente.
 - Nome de change segue `AAAA-MM-DD-<slug-kebab>`. Ao criar uma change, marque a linha correspondente em `paths.plan` como `Em andamento`.
 - Todo `proposal.md` exige frontmatter YAML com classificação de risco (`risk: low | medium | high`, `needs_explore`, `sensitive_paths`) para suportar revisão proporcional e orquestração segura.
-- Toda proposta gerada ou ajustada (`openspec-propose` / `openspec-update-change`) termina com `revisar-proposta` em subagente de contexto limpo (→ `revisao-proposta.md`, com `openspec validate <change> --strict`). Os ajustes que vêm da revisão são escolhidos pelo usuário, nunca aplicados automaticamente.
+- Toda proposta gerada ou ajustada (`openspec-propose` / `openspec-update-change`) termina com `revisar-proposta` na mesma sessão, sem subagente (→ `revisao-proposta.md`, com `openspec validate <change> --strict`). Os ajustes que vêm da revisão são escolhidos pelo usuário, nunca aplicados automaticamente.
 - Todo `tasks.md` nasce em Blocos Atômicos (3–6 tarefas com testes inclusos) e termina com `## Verificação` (V.1 suíte completa, V.2 revisão de código/regras, V.3 `openspec validate --strict`, V.4 `ai-kit telemetry` + `entrega.md` + `handoff.md`).
 - **Teto de autonomia:** `concluir-change` (merge/archive/commit) exige sempre decisão humana explícita com validação de `Diff_Hash` via `ai-kit telemetry`.
 

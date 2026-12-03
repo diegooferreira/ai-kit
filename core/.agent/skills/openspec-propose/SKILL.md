@@ -1,6 +1,6 @@
 ---
 name: openspec-propose
-description: Gera os artefatos OpenSpec (proposal.md com frontmatter de risco, design.md com critérios travados, delta specs/ e tasks.md em Blocos Atômicos) e dispara a revisão (`revisar-proposta`) em subagente de contexto limpo.
+description: Gera os artefatos OpenSpec (proposal.md com frontmatter de risco, design.md com critérios travados, delta specs/ e tasks.md em Blocos Atômicos) e executa a revisão (`revisar-proposta`) na mesma sessão.
 managed-by: ai-kit
 tier_ideal: T1_ARQUITETO
 esforco_ideal: high
@@ -38,11 +38,9 @@ fallback_cota: T2_CONSTRUTOR
 
 5. Se a change estiver listada em `paths.plan`, atualize o status dela para `Em andamento`.
 
-## Encerramento — revisão em subagente limpo (sempre)
+## Encerramento — revisão na mesma sessão (sempre)
 Vale para qualquer canal (CLI, IDE ou worker/Telegram).
 
 1. **Checkpoint:** atualize `openspec/changes/<change>/handoff.md` conforme `templates/handoff.md`: `stage: 02-propor`, `status: PRONTO`, `gate: none`, `risk` da proposta, `next: { stage: 03-revisar, ia: agy, skill: revisar-proposta }`.
-2. **Revisão:** lance **1 subagente com contexto limpo** (sem o histórico desta sessão) com o contrato:
-   > "Execute a skill `.agent/skills/revisar-proposta/SKILL.md` para a change `<change>`. Você não escreveu esta proposta: avalie só o que está em disco. Não altere `proposal.md`, `design.md`, `specs/` nem `tasks.md`. Grave `revisao-proposta.md` e atualize `handoff.md` conforme a skill. Nunca lance subagentes. Retorne o relatório completo."
-3. **Não revise nem corrija nada nesta sessão.** Apresente ao usuário o relatório devolvido (Bloqueante / Importante / Sugestão) e encerre: aplicar ajustes (`openspec-update-change` com os itens escolhidos) ou aprovar é decisão humana.
-4. **Sem suporte a subagente no ambiente:** pare no checkpoint do passo 1 e avise o usuário para rodar `revisar-proposta` em uma sessão nova (o worker faz isso sozinho ao ler o handoff).
+2. **Revisão:** nesta mesma sessão, sem subagente, execute `.agent/skills/revisar-proposta/SKILL.md` para a change. Releia os artefatos do disco e avalie o que está escrito, não o que você pretendia escrever.
+3. **Não corrija nada após a revisão.** Apresente ao usuário o relatório (Bloqueante / Importante / Sugestão) e encerre: aplicar ajustes (`openspec-update-change` com os itens escolhidos) ou aprovar é decisão humana.

@@ -1506,7 +1506,7 @@ Detalhe: ${ei.rawText.slice(0, 300)}`,
     }
   }
 
-  // Ajustes da proposta: o usuário escolhe no relatório da revisão; o update-change termina revisando de novo em subagente limpo.
+  // Ajustes da proposta: o usuário escolhe no relatório da revisão; o update-change termina revisando de novo na mesma sessão.
   async requestAdjustments(proj) {
     const run = this.getRun(proj.id);
     if (!["WAITING_APPROVAL", "WAITING_PC_APPROVAL"].includes(run.status)) return "Esta proposta não está aguardando decisão.";

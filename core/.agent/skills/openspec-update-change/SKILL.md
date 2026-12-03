@@ -16,4 +16,4 @@ fallback_cota: T3_OPERADOR
 4. Aplique a atualização mantendo consistência cruzada entre `proposal.md` (incluindo frontmatter `risk`/`sensitive_paths`), `design.md`, `specs/` e `tasks.md` (**nunca apague tarefas `[x]` já concluídas**).
 5. Rode `openspec validate <change> --strict` para confirmar integridade estrutural.
 6. **Checkpoint:** atualize `handoff.md` conforme `templates/handoff.md`: resumo dos ajustes aplicados em Histórico, `stage: 02-propor`, `next: { stage: 03-revisar, ia: agy, skill: revisar-proposta }`, `gate: none`, `status: PRONTO`.
-7. **Nova revisão em subagente limpo:** siga os passos 2 a 4 do Encerramento de `.agent/skills/openspec-propose/SKILL.md` (mesmo contrato do subagente, relatório devolvido ao usuário, nenhuma correção nesta sessão).
+7. **Nova revisão na mesma sessão:** siga os passos 2 e 3 do Encerramento de `.agent/skills/openspec-propose/SKILL.md` (sem subagente, relatório apresentado ao usuário, nenhuma correção após a revisão).

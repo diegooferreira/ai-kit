@@ -221,7 +221,7 @@ Falhas de build ou teste na homologação recebem correção automática até `a
 |---|---|
 | `/fila` | Lista as próximas fatias pendentes em `docs/fila` ou `docs/plano.md`. |
 | `/explorar <slug>` | Cria `git worktree` e roda `openspec-explore`; responda dúvidas em texto livre no tópico. |
-| `/iniciar <slug>` | Cria `git worktree`, roda `openspec-propose` (que termina com `revisar-proposta` em subagente limpo) e envia o resumo da revisão + botões `[✅ Aprovar Spec e Implementar]` e `[🛠 Aplicar ajustes]`. |
+| `/iniciar <slug>` | Cria `git worktree`, roda `openspec-propose` (que termina com `revisar-proposta` na mesma sessão) e envia o resumo da revisão + botões `[✅ Aprovar Spec e Implementar]` e `[🛠 Aplicar ajustes]`. |
 | `/status` ou `[↻ Atualizar]` | Consulta o SO na hora: PID vivo, subagente ativo, último evento, cota 5h/7d do Claude e arquivos no worktree. |
 | `[✅ Permitir 1x]` / `[❌ Negar]` | Aprovação síncrona fail-closed (timeout 15 min) quando o Claude precisa rodar algo fora da whitelist do `settings.json`. |
 | `/homologar` | Roda a homologação da change e `ai-kit telemetry`, e estaciona em **`🧪 PARADO (Itens humanos a validar)`**. |

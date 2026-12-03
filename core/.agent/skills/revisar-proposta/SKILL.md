@@ -29,7 +29,12 @@ Lê a proposta como um arquiteto antes de qualquer linha de código existir: é 
    - sem bloqueante: `next: { stage: 04-aplicar, ia: claude, skill: aplicar-change }`.
    Nunca escreva `approved` nem `attempts`.
 
-Normalmente esta skill roda em subagente limpo lançado por `openspec-propose` ou `openspec-update-change`. Pode ser chamada direto numa sessão nova (reavaliação ou ambiente sem subagente).
+Normalmente esta skill roda na mesma sessão, ao final de `openspec-propose` ou `openspec-update-change`. Também pode ser chamada direto (reavaliação).
+
+**Lembrete para `risk: high`:** se não houver bloqueante e a revisão rodou na mesma sessão que escreveu ou ajustou a proposta, termine o relatório com esta linha (é só uma sugestão: não muda `handoff.md` nem o gate):
+> ⚠️ Change de risco alto: antes de aplicar, rode `revisar-proposta <change>` em uma sessão nova (contexto limpo) e só depois `/aplicar-change <change>`.
+
+Em sessão nova, não repita o lembrete.
 
 ## Checklist
 

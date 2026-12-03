@@ -134,8 +134,10 @@ function main() {
       deny(`[ai-kit] Escrita bloqueada em "${baseName}". Use .env.example para templates e mantenha segredos fora da IA.`);
     }
 
-    // 2. Proteger arquivos managed-by: ai-kit contra edição manual dentro de projetos destino
-    if (!insideCentralKit && fs.existsSync(t.filePath)) {
+    // 2. Proteger arquivos managed-by: ai-kit contra edição manual dentro de projetos destino.
+    // openspec/changes/ fica de fora: são artefatos de trabalho que herdam a marca do template.
+    const artefatoDeChange = /(^|\/)openspec\/changes\//.test(path.posix.normalize(normalized));
+    if (!insideCentralKit && !artefatoDeChange && fs.existsSync(t.filePath)) {
       try {
         const current = fs.readFileSync(t.filePath, "utf8");
         const cabecalho = current.slice(0, 400);

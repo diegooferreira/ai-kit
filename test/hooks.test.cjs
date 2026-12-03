@@ -46,6 +46,20 @@ test("proteger-arquivos: bloqueia arquivo managed-by em projeto destino", () => 
   } finally { rmDir(dir); }
 });
 
+test("proteger-arquivos: permite artefato de change que herdou managed-by do template", () => {
+  const dir = tmpDir("managed-change");
+  try {
+    for (const nome of ["handoff.md", "entrega.md"]) {
+      const f = path.join(dir, "openspec", "changes", "foo", nome);
+      write(f, "---\n# managed-by: ai-kit\n---\nx\n");
+      const r = runHook("proteger-arquivos.cjs",
+        { tool_name: "Edit", tool_input: { file_path: f, old_string: "x", new_string: "y" } },
+        { CLAUDE_PROJECT_DIR: dir });
+      assert.strictEqual(r.stdout, "", nome);
+    }
+  } finally { rmDir(dir); }
+});
+
 test("proteger-arquivos: exige paths: em rules/dominio", () => {
   const r = runHook("proteger-arquivos.cjs", {
     tool_name: "Write",
