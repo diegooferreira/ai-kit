@@ -1,6 +1,8 @@
-# ai-kit v2.3.0 — Biblioteca Central Multi-IA + Studio + Worker Telegram
+# ai-kit v2.3.0 — Biblioteca Central Multi-IA + Studio (+ Worker Telegram opcional)
 
-Repositório centralizado de skills, subagentes, rules modulares (`paths:`), hooks `.cjs` anti-vibe-coding, stack packs, **AI-Kit Studio** (painel web local) e **AI-Kit Worker** (orquestrador headless via Telegram usando Claude Code CLI + Antigravity CLI em `git worktree` isolado).
+Repositório centralizado de skills, subagentes, rules modulares (`paths:`), hooks `.cjs` anti-vibe-coding, stack packs e **AI-Kit Studio** (painel web local). Opcionalmente, o **AI-Kit Worker** (Telegram, Claude Code CLI + Antigravity CLI em `git worktree` isolado).
+
+> **O fluxo roda sempre na IA local (VS Code ou CLI), guiado pelas rules/skills e pelo `ai-kit` CLI.** O Worker é só uma extensão para acompanhar e decidir fora do PC: se você não o ligar, nada muda no fluxo; se ligar, ele apenas repassa suas decisões para o mesmo fluxo. Nenhuma etapa depende dele.
 
 > **Zero dependências externas** — roda 100% com módulos nativos do Node.js (>= 18).
 
@@ -26,7 +28,9 @@ ai-kit studio
 
 ---
 
-## 2. Setup Único do Worker Telegram (1ª vez)
+## 2. Setup Único do Worker Telegram (opcional, 1ª vez)
+
+Só se você quiser acompanhar fora de casa. Pule esta seção para usar o kit só no VS Code/CLI.
 
 Modelo adotado: **1 Bot + 1 Supergrupo Privado com Tópicos** (um tópico por projeto + `#geral`).
 
@@ -135,7 +139,7 @@ Garanta `.tmp/`, `.ai-kit-backup/` e `.worktrees/` no `.gitignore`, revise o dif
 automation:
   explore: ask            # ask | auto (auto segue para propose se não houver dúvida bloqueante)
   max_auto_fix: 1         # rodadas automáticas de correção na homologação (proposta nunca é automática)
-  close: telegram         # pc | telegram (risk high sempre pc)
+  close: telegram         # só worker opcional: pc | telegram (risk high sempre pc). No PC, close é sempre permitido
   resume_on_quota: true
 commands:
   build: "..."
@@ -203,17 +207,21 @@ ai-kit doctor --drift --target .
 
 ## 5. Fluxo de Change e Paradas Humanas
 
-Todo o fluxo é automático, exceto **três paradas humanas**:
+O fluxo roda na IA local (VS Code ou CLI): `openspec-explore` → `openspec-propose` (+ `revisar-proposta`) → `/aplicar-change` → `homologar-change` → `concluir-change`. Tudo segue sozinho, exceto **três paradas humanas**, que você resolve na própria conversa:
 
-1. **Dúvida bloqueante na exploração** — sempre, se `automation.explore: ask`; com `auto`, só quando houver dúvida bloqueante. Responda em texto livre no tópico do Telegram.
-2. **Aprovação da proposta** — feita no Telegram pelo botão `[✅ Aprovar Spec e Implementar]`. Propostas com `risk: high` só são aprovadas no PC com `ai-kit worker approve <slug>`.
-3. **Homologação humana** — o botão **`✅ Itens humanos validados`** no Telegram dispara o fechamento (`concluir-change` → `ai-kit close`). Para `risk: high`, o fechamento é feito no PC.
+1. **Dúvida bloqueante na exploração** — sempre, se `automation.explore: ask`; com `auto`, só quando houver dúvida bloqueante. Responda na conversa.
+2. **Aprovação da proposta** — leia a revisão; peça ajustes (`openspec-update-change`, que revisa de novo) ou aprove chamando `/aplicar-change <change>`.
+3. **Homologação humana** — valide os itens `HUMANO-*` do `roteiro-teste.md` e confirme ao `concluir-change`, que roda `ai-kit close <change> --homologacao-humana "<o que validou>"` (o CLI grava `HOMOLOGADO` e a trilha em `entrega.md`).
 
-Falhas de build ou teste na homologação recebem correção automática até `automation.max_auto_fix`. Achados da revisão da proposta nunca são corrigidos sozinhos: o card mostra o resumo e oferece **✅ Aprovar** ou **🛠 Aplicar ajustes** (você responde no tópico com o que aplicar, e a proposta é revisada de novo). Além desse limite, a change vai para `status: BLOQUEADA` com `gate: human`, e o Worker avisa no tópico.
+Achados da revisão da proposta nunca são corrigidos sozinhos. Falha além do limite de correção → `status: BLOQUEADA` com `gate: human`.
+
+**Com o Worker opcional ligado**, as mesmas paradas também podem ser resolvidas pelo Telegram: resposta em texto no tópico, botões `[✅ Aprovar Spec e Implementar]` / `[🛠 Aplicar ajustes]` e `[✅ Itens humanos validados]`. Nesse modo, falhas de build/teste na homologação recebem correção automática até `automation.max_auto_fix`, e propostas/fechamentos `risk: high` ficam restritos ao PC (`ai-kit worker approve <slug>` / `ai-kit close`).
 
 ---
 
-## 6. Operação Diária (Celular + PC)
+## 6. Operação Fora do PC (Worker Telegram opcional)
+
+Tudo nesta seção vale só com `ai-kit worker start` rodando. Sem ele, use o fluxo da seção 5 no VS Code/CLI.
 
 ### Comandos no Tópico do Projeto (Telegram)
 
@@ -236,7 +244,7 @@ Mesmo quando você inicia uma proposta ou `/aplicar-change` manualmente pelo **V
 - Dispara alerta no Telegram se o VS Code ficar aguardando sua permissão, falhar, ficar sem eventos novos por 3–6 min ou atingir um marco (`AGUARDANDO_APROVACAO`, `PRONTA_PARA_HOMOLOGACAO`, `HOMOLOGADO`, `BLOQUEADA`).
 - Requisito único: o projeto deve estar sincronizado com a v2.3.0 (`ai-kit sync --prune --target <projeto>`) e o `ai-kit worker start` em execução.
 
-### Ações Exclusivas no PC
+### Ações Exclusivas no PC (com o Worker ligado)
 - **Proposta classificada como `risk: high`** (auth, permissões, multi-tenant/RLS, migrations destrutivas, financeiro/fiscal): aprovação mobile fica bloqueada. Revise `proposal.md`/`design.md` e libere com:
   ```powershell
   ai-kit worker approve <slug-do-projeto>
@@ -256,7 +264,8 @@ Mesmo quando você inicia uma proposta ou `/aplicar-change` manualmente pelo **V
 | `ai-kit doctor [--strict] [--drift] --target .` | Valida integridade do projeto contra os padrões e guardrails. `--drift` compara os arquivos gerenciados com `.ai/ai-kit.lock.json` e com o core. |
 | `ai-kit telemetry [--json] --target .` | Telemetria determinística do git (`Diff_Hash`, integridade de testes e áreas sensíveis). |
 | `ai-kit lint-diff [--json] --target .` | Aplica as regras mecânicas às linhas adicionadas do diff (exit 1 se houver `block`). |
-| `ai-kit close <change> [--target <dir>] [--type <tipo>] [--message <resumo>]` | Fechamento determinístico: gates, archive, commit, merge `--no-ff`, push e remoção do worktree. |
+| `ai-kit start <change> [--target <dir>]` | Cria ou retoma a branch `feat/<change>` antes de editar (chamado por `openspec-propose` e `/aplicar-change`; no-op em worktree). |
+| `ai-kit close <change> [--target <dir>] [--type <tipo>] [--message <resumo>] [--aceitar-diff <motivo>] [--homologacao-humana <o que validou>]` | Fechamento determinístico: gates, archive, commit, merge `--no-ff`, push e remoção do worktree. Se o trabalho estiver na `main`, move para `feat/<change>` antes. `--aceitar-diff` registra em `entrega.md` o aceite humano de um `Diff_Hash` divergente; `--homologacao-humana` registra a validação dos itens humanos feita no PC (handoff `AGUARDANDO_HUMANO` → `HOMOLOGADO`). |
 | `ai-kit list-stacks` | Lista Stack Packs disponíveis com estimativa de tokens. |
 | `ai-kit worker <setup-telegram\|add-project\|start\|status\|approve\|doctor>` | Gerencia o daemon local do Worker Multi-IA via Telegram. |
 

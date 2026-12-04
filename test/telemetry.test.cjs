@@ -80,6 +80,19 @@ test("telemetria: .tmp/ no .gitignore não quebra a coleta", () => {
   });
 });
 
+test("telemetria: Markdown fica fora do diffHash (docs após homologação não quebram o gate)", () => {
+  repo((dir) => {
+    write(path.join(dir, "src", "a.js"), "const a = 1;\n");
+    const antes = collectTelemetry(dir);
+    write(path.join(dir, "docs", "plano.md"), "# Plano\n- fatia concluída\n");
+    write(path.join(dir, "README.md"), "# t\natualizado\n");
+    const depois = collectTelemetry(dir);
+    assert.strictEqual(depois.diffHash, antes.diffHash);
+    assert.notStrictEqual(depois.diffHashLegacy, antes.diffHashLegacy);
+    assert.match(depois.diffStat, /plano\.md/);
+  });
+});
+
 test("telemetria: paths sensíveis escalam o risco", () => {
   repo((dir) => {
     write(path.join(dir, "src", "migrations", "001.sql"), "select 1;\n");

@@ -71,6 +71,37 @@ function proposalTitle(changeDir) {
   return h[1].replace(/^(proposta|proposal|change)\s*[:\-—]\s*/i, "").trim() || null;
 }
 
+function hoje() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+// Trilha de aceites humanos em entrega.md (secao "Aceites humanos"), gravada pelo CLI, nunca pela IA.
+function registrarAceite(texto, linha) {
+  return /^##\s+Aceites humanos\s*$/m.test(texto)
+    ? texto.replace(/^(##\s+Aceites humanos[ \t]*\r?\n)/m, `$1${linha}\n`)
+    : `${texto.replace(/\s*$/, "")}\n\n## Aceites humanos\n${linha}\n`;
+}
+
+// Aceite humano do delta pos-homologacao: o CLI (nao a IA) regrava o Diff_Hash e deixa a trilha.
+function aceitarDelta(file, entrega, antigo, novo, motivo) {
+  const texto = entrega.replace(/^(\s*[-*]?\s*\**Diff_Hash\**\s*:\**\s*`?)[0-9a-f]{12}/im, `$1${novo}`);
+  const linha = `- ${hoje()}: aceite humano do delta pos-homologacao (Diff_Hash ${antigo} -> ${novo}): ${motivo}`;
+  fs.writeFileSync(file, registrarAceite(texto, linha), "utf8");
+}
+
+// Homologacao humana feita no PC (o fluxo nao depende do worker): o usuario declara que validou os
+// itens HUMANO-*; o CLI grava HOMOLOGADO no handoff e a trilha em entrega.md (equivale ao botao do Telegram).
+function homologarNoPc(changeDir, handoff, oQueValidou) {
+  const linha = `- ${hoje()}: homologacao humana validada no PC: ${oQueValidou}`;
+  let texto = handoff
+    .replace(/^(status:[ \t]*)AGUARDANDO_HUMANO\b/m, "$1HOMOLOGADO")
+    .replace(/^(gate:[ \t]*)human\b/m, "$1none");
+  texto = `${texto.replace(/\s*$/, "")}\n${linha}\n`;
+  fs.writeFileSync(path.join(changeDir, "handoff.md"), texto, "utf8");
+  const entregaFile = path.join(changeDir, "entrega.md");
+  fs.writeFileSync(entregaFile, registrarAceite(fs.readFileSync(entregaFile, "utf8"), linha), "utf8");
+}
+
 // Gates deterministicos, na ordem; o primeiro que falhar interrompe.
 function runGates(ctx) {
   const { change, workDir, changeDir, cfg } = ctx;
@@ -85,8 +116,14 @@ function runGates(ctx) {
   if (!hashMatch) fail("Gate 2: entrega.md sem Diff_Hash (12 hex).");
   const tel = collectTelemetry(workDir);
   if (!tel.isGit) fail(`Gate 2: ${tel.error}`);
-  if (tel.diffHash !== hashMatch[1]) {
-    fail(`Gate 2: Diff_Hash divergente (entrega.md=${hashMatch[1]}, atual=${tel.diffHash}). O codigo mudou apos o ultimo teste; revalide.`);
+  const homologado = hashMatch[1];
+  if (tel.diffHash !== homologado && tel.diffHashLegacy !== homologado) {
+    if (!ctx.aceitarDiff) {
+      fail(`Gate 2: Diff_Hash divergente (entrega.md=${homologado}, atual=${tel.diffHash}). O codigo mudou apos o ultimo teste; revalide.\n`
+        + `Se o usuario autorizar o delta, rode de novo com --aceitar-diff "<motivo>" (registra o aceite em entrega.md).`);
+    }
+    aceitarDelta(path.join(changeDir, "entrega.md"), entrega, homologado, tel.diffHash, ctx.aceitarDiff);
+    console.warn(`AVISO: Diff_Hash divergente aceito pelo usuario (${homologado} -> ${tel.diffHash}): ${ctx.aceitarDiff}`);
   }
   if (!tel.testIntegrity.ok) fail(`Gate 2: Test_integrity com alerta: ${tel.testIntegrity.alerts.join("; ")}`);
 
@@ -98,7 +135,15 @@ function runGates(ctx) {
   const handoff = readIfExists(path.join(changeDir, "handoff.md"));
   if (handoff === null) fail("Gate 4: handoff.md ausente.");
   const status = parseFrontmatter(handoff).status;
-  if (status !== "HOMOLOGADO") fail(`Gate 4: handoff status '${status || "?"}', esperado HOMOLOGADO.`);
+  if (status === "AGUARDANDO_HUMANO" && ctx.homologacaoHumana) {
+    homologarNoPc(changeDir, handoff, ctx.homologacaoHumana);
+    console.warn(`AVISO: homologacao humana registrada pelo usuario no PC: ${ctx.homologacaoHumana}`);
+  } else if (status === "AGUARDANDO_HUMANO") {
+    fail("Gate 4: handoff AGUARDANDO_HUMANO (itens humanos da homologacao pendentes).\n"
+      + `Depois que o usuario validar os itens, rode de novo com --homologacao-humana "<o que foi validado>" (registra em handoff.md e entrega.md).`);
+  } else if (status !== "HOMOLOGADO") {
+    fail(`Gate 4: handoff status '${status || "?"}', esperado HOMOLOGADO.`);
+  }
 
   if (ctx.hasOpenspec) {
     if (!runShell(`openspec validate ${change} --strict`, workDir)) fail("Gate 5: openspec validate --strict falhou.");
@@ -111,6 +156,42 @@ function runGates(ctx) {
     if (!runShell(sanity, workDir)) fail("Gate 6: commands.sanity_build falhou.");
   }
   return tel;
+}
+
+function branchDaChange(change) {
+  return `feat/${change}`;
+}
+
+function criarBranchDaChange(workDir, change) {
+  const nome = branchDaChange(change);
+  if (gitOk(workDir, ["rev-parse", "--verify", "-q", `refs/heads/${nome}`]).ok) {
+    fail(`A branch ${nome} ja existe e ha alteracoes na branch principal. Integre manualmente (git switch ${nome}) e rode de novo.`);
+  }
+  git(workDir, ["switch", "-c", nome]);
+  return nome;
+}
+
+// ai-kit start <change>: garante uma branch dedicada antes de editar qualquer arquivo da change.
+function runStart(change, opts) {
+  if (!change || !/^[a-z0-9][a-z0-9-]*$/.test(change)) fail("Uso: ai-kit start <change> [--target <dir>]");
+  const workDir = path.resolve(opts.target || ".");
+  const mainRoot = mainCheckout(workDir);
+  const branch = git(workDir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const mainBranch = mainBranchOf(mainRoot);
+  const nome = branchDaChange(change);
+  if (!samePath(mainRoot, workDir) || branch !== mainBranch) {
+    console.log(`Branch dedicada ja ativa: ${branch}${branch === nome ? "" : ` (esperada ${nome}; mantida)`}.`);
+    return { branch, created: false };
+  }
+  if (gitOk(workDir, ["rev-parse", "--verify", "-q", `refs/heads/${nome}`]).ok) {
+    const sw = gitOk(workDir, ["switch", nome]);
+    if (!sw.ok) fail(`Nao foi possivel trocar para ${nome}: ${sw.err}`);
+    console.log(`Branch ${nome} retomada.`);
+    return { branch: nome, created: false };
+  }
+  git(workDir, ["switch", "-c", nome]);
+  console.log(`Branch ${nome} criada a partir de ${mainBranch}.`);
+  return { branch: nome, created: true };
 }
 
 function hasCommand(name) {
@@ -132,13 +213,20 @@ function runClose(change, opts, deps) {
   const hasOpenspec = opts.hasOpenspec !== undefined ? opts.hasOpenspec : hasCommand("openspec");
 
   const mainRoot = mainCheckout(workDir);
-  const branch = git(workDir, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const inWorktree = !samePath(mainRoot, workDir);
   const mainBranch = mainBranchOf(mainRoot);
-  if (!inWorktree && branch === mainBranch) fail(`Ja esta na branch principal (${mainBranch}) do checkout principal; nada a integrar. Use uma branch/worktree dedicada.`);
+  let branch = git(workDir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+  const naMain = !inWorktree && branch === mainBranch;
+  if (naMain && !git(workDir, ["status", "--porcelain"])) fail(`Ja esta na branch principal (${mainBranch}) sem alteracoes; nada a integrar.`);
 
-  const tel = runGates({ change, workDir, changeDir, cfg, hasOpenspec });
+  const tel = runGates({ change, workDir, changeDir, cfg, hasOpenspec, aceitarDiff: opts.aceitarDiff || null, homologacaoHumana: opts.homologacaoHumana || null });
   console.log(`Gates OK (Diff_Hash ${tel.diffHash}).`);
+
+  // Trabalho feito direto na main do checkout principal: leva para feat/<change> e segue o fluxo normal.
+  if (naMain) {
+    branch = criarBranchDaChange(workDir, change);
+    console.log(`Trabalho estava na ${mainBranch}; movido para a branch ${branch}.`);
+  }
 
   const summary = opts.message || proposalTitle(changeDir) || change;
   if (hasOpenspec) {
@@ -195,13 +283,15 @@ function runClose(change, opts, deps) {
 }
 
 function runCloseCli(args, deps) {
-  const opts = { target: ".", type: null, message: null };
+  const opts = { target: ".", type: null, message: null, aceitarDiff: null, homologacaoHumana: null };
   let change = null;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === "--target" && args[i + 1]) opts.target = args[++i];
     else if (a === "--type" && args[i + 1]) opts.type = args[++i];
     else if (a === "--message" && args[i + 1]) opts.message = args[++i];
+    else if (a === "--aceitar-diff" && args[i + 1]) opts.aceitarDiff = args[++i];
+    else if (a === "--homologacao-humana" && args[i + 1]) opts.homologacaoHumana = args[++i];
     else if (!a.startsWith("-") && !change) change = a;
   }
   try {
@@ -215,4 +305,22 @@ function runCloseCli(args, deps) {
   }
 }
 
-module.exports = { runClose, runCloseCli, CloseError };
+function runStartCli(args) {
+  const opts = { target: "." };
+  let change = null;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--target" && args[i + 1]) opts.target = args[++i];
+    else if (!args[i].startsWith("-") && !change) change = args[i];
+  }
+  try {
+    runStart(change, opts);
+  } catch (e) {
+    if (e instanceof CloseError) {
+      console.error(`ai-kit start: ${e.message}`);
+      process.exit(1);
+    }
+    throw e;
+  }
+}
+
+module.exports = { runClose, runCloseCli, runStart, runStartCli, CloseError };

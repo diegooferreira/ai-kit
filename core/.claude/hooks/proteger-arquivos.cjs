@@ -1,5 +1,7 @@
 // managed-by: ai-kit
 // Hook PreToolUse (Write|Edit|MultiEdit|Bash): protege .env, arquivos managed-by: ai-kit, artefatos OpenSpec e frontmatter paths: em dominio/.
+// "deny" so para segredo (.env) e formato invalido (paths: em dominio/). Regra de papel ou arquivo gerenciado
+// vira "ask": o usuario ve o motivo, aprova ou nega, e a aprovacao vale (pedido explicito prevalece sobre o kit).
 "use strict";
 
 const fs = require("fs");
@@ -9,16 +11,19 @@ function readStdin() {
   try { return fs.readFileSync(0, "utf8"); } catch (_) { return ""; }
 }
 
-function deny(reason) {
+function decide(decision, reason) {
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
-      permissionDecision: "deny",
+      permissionDecision: decision,
       permissionDecisionReason: reason
     }
   }));
   process.exit(0);
 }
+
+const deny = (reason) => decide("deny", reason);
+const ask = (reason) => decide("ask", `${reason} Aprove so se voce pediu esta alteracao.`);
 
 function isCentralAiKitRepo() {
   const projectDir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
@@ -93,7 +98,7 @@ function verificarBash(comando) {
     for (const m of seg.matchAll(/(?:^|[\s\d])>>?\s*("[^"]+"|'[^']+'|[^\s;|&<>]+)/g)) {
       const alvo = m[1].replace(/^["']|["']$/g, "");
       if (alvo.startsWith("&")) continue;
-      if (ehProtegidoOpenspec(alvo)) deny(`[ai-kit] Escrita via redirecionamento bloqueada em "${alvo}" (artefato OpenSpec protegido).`);
+      if (ehProtegidoOpenspec(alvo)) ask(`[ai-kit] Escrita via redirecionamento em "${alvo}" (artefato OpenSpec protegido; o caminho normal e openspec-update-change).`);
     }
 
     let candidatos = [];
@@ -104,7 +109,7 @@ function verificarBash(comando) {
       candidatos = posicionais.slice(-1);
     }
     const alvo = candidatos.find((a) => ehProtegidoOpenspec(a));
-    if (alvo) deny(`[ai-kit] Escrita bloqueada em "${alvo}" (artefato OpenSpec protegido). Use openspec-update-change.`);
+    if (alvo) ask(`[ai-kit] Escrita em "${alvo}" (artefato OpenSpec protegido; o caminho normal e openspec-update-change).`);
   }
 }
 
@@ -142,7 +147,7 @@ function main() {
         const current = fs.readFileSync(t.filePath, "utf8");
         const cabecalho = current.slice(0, 400);
         if (cabecalho.includes("managed-by: ai-kit") || cabecalho.includes('"_managedBy": "ai-kit"')) {
-          deny(`[ai-kit] "${normalized}" e gerenciado pelo Core (managed-by: ai-kit). Edite no repositorio central ai-kit e rode "ai-kit sync".`);
+          ask(`[ai-kit] "${normalized}" e gerenciado pelo Core (managed-by: ai-kit): o proximo "ai-kit sync" sobrescreve esta edicao; a correcao definitiva e no repositorio central.`);
         }
       } catch (_) {}
     }

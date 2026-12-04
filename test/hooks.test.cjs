@@ -26,15 +26,15 @@ test("proteger-arquivos: bloqueia Bash que referencia .env", () => {
   assert.strictEqual(decision(r).permissionDecision, "deny");
 });
 
-test("proteger-arquivos: bloqueia redirecionamento para proposal.md", () => {
+test("proteger-arquivos: redirecionamento para proposal.md pede aprovação (ask, não deny)", () => {
   const r = runHook("proteger-arquivos.cjs", {
     tool_name: "Bash",
     tool_input: { command: "echo x > openspec/changes/foo/proposal.md" }
   });
-  assert.strictEqual(decision(r).permissionDecision, "deny");
+  assert.strictEqual(decision(r).permissionDecision, "ask");
 });
 
-test("proteger-arquivos: bloqueia arquivo managed-by em projeto destino", () => {
+test("proteger-arquivos: arquivo managed-by em projeto destino pede aprovação (ask)", () => {
   const dir = tmpDir("managed");
   try {
     const f = path.join(dir, "regra.md");
@@ -42,7 +42,8 @@ test("proteger-arquivos: bloqueia arquivo managed-by em projeto destino", () => 
     const r = runHook("proteger-arquivos.cjs",
       { tool_name: "Edit", tool_input: { file_path: f, old_string: "x", new_string: "y" } },
       { CLAUDE_PROJECT_DIR: dir });
-    assert.strictEqual(decision(r).permissionDecision, "deny");
+    assert.strictEqual(decision(r).permissionDecision, "ask");
+    assert.match(decision(r).permissionDecisionReason, /ai-kit sync/);
   } finally { rmDir(dir); }
 });
 

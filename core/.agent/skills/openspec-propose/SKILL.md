@@ -9,6 +9,9 @@ fallback_cota: T2_CONSTRUTOR
 
 # Skill: openspec-propose
 
+## 0. Branch da change
+Antes de criar ou editar qualquer arquivo, rode `ai-kit start <change>`. Ele cria (ou retoma) a branch `feat/<change>` a partir da principal; em worktree ou em outra branch dedicada não faz nada. Se falhar, reporte a mensagem e pare: o `ai-kit close` só integra trabalho que está numa branch dedicada.
+
 ## Leitura Mínima Obrigatória
 1. `.ai/project.yaml` e `openspec/config.yaml`
 2. `openspec/changes/<change>/exploracao.md` (se existir)

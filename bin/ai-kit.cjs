@@ -18,7 +18,8 @@ const KIT_VERSION = (() => {
 const VALID_MODES = ["multi-ia", "claude", "gemini"];
 const EPHEMERAL_PATH_KEYS = new Set(["qa_sandbox"]);
 
-// Regras de fronteira multi-IA removidas automaticamente de settings.json quando ai.mode == "claude"
+// Regras de fronteira multi-IA: removidas em ai.mode == "claude"; em multi-ia viram "ask" (nunca "deny"),
+// para que um pedido explicito do usuario possa ser aprovado e executado.
 const MULTI_IA_ONLY_DENY = new Set([
   "Bash(openspec archive *)",
   "Bash(git commit *)",
@@ -35,6 +36,12 @@ const MULTI_IA_ONLY_DENY = new Set([
   "MultiEdit(**/openspec/changes/*/proposal.md)",
   "MultiEdit(**/openspec/changes/*/design.md)",
   "MultiEdit(**/openspec/changes/*/specs/**)"
+]);
+
+// Fora da fronteira e sem segredo: economia de contexto, nao veto. Sempre "ask".
+const ALWAYS_ASK = new Set([
+  "Read(openspec/changes/archive/**)",
+  "Read(.ai-kit-backup/**)"
 ]);
 
 const REQUIRED_HOOKS = [
@@ -55,7 +62,8 @@ Comandos:
   ai-kit sync [opcoes]       Sincroniza Core (.agent/.claude/shared) + Stack Packs
   ai-kit doctor [opcoes]     Valida ponteiros, paths:, hooks .cjs, blindagens anti-vibe-coding e redundancias
   ai-kit telemetry [opcoes]  Coleta telemetria deterministica do git (diff_hash, risco, testes)
-  ai-kit close <change>      Fecha a change: gates, archive, commit, merge --no-ff, push, remove worktree (--target <dir> --type <tipo> --message <resumo>)
+  ai-kit start <change>      Cria/retoma a branch feat/<change> antes de editar (no-op se ja estiver em branch/worktree dedicada)
+  ai-kit close <change>      Fecha a change: gates, archive, commit, merge --no-ff, push, remove worktree (--target <dir> --type <tipo> --message <resumo> --aceitar-diff <motivo> --homologacao-humana <o que validou>)
   ai-kit lint-diff [opcoes]  Aplica as regras mecanicas as linhas adicionadas do diff (exit 1 se houver block)
   ai-kit list-stacks         Lista todos os Stack Packs disponiveis com custo estimado em tokens
 
@@ -475,10 +483,12 @@ function buildSettings(mode, stacks, cfg, warnings) {
   }
   const perms = merged.permissions || {};
   perms.allow = [...new Set([...(perms.allow || []), ...commandAllowRules(cfg, warnings), ...extra])];
+  // deny fica so para segredos e ruido de build; regra de papel vira ask (o usuario aprova e a IA executa).
   const deny = perms.deny || [];
-  perms.deny = mode === "claude"
-    ? deny.filter((item) => !MULTI_IA_ONLY_DENY.has(item))
-    : [...new Set([...deny, "Bash(ai-kit close *)"])];
+  const ask = [...(perms.ask || []), ...deny.filter((item) => ALWAYS_ASK.has(item))];
+  if (mode !== "claude") ask.push(...deny.filter((item) => MULTI_IA_ONLY_DENY.has(item)), "Bash(ai-kit close *)");
+  perms.deny = deny.filter((item) => !MULTI_IA_ONLY_DENY.has(item) && !ALWAYS_ASK.has(item));
+  perms.ask = [...new Set(ask)];
   merged.permissions = perms;
   merged = { _managedBy: "ai-kit", ...merged };
   return JSON.stringify(merged, null, 2) + "\n";
@@ -881,11 +891,11 @@ function runDoctor(opts) {
           ok("settings.json sem wildcards abertos de pnpm");
         }
         if (mode === "multi-ia") {
-          const deny = st?.permissions?.deny || [];
-          if (!deny.includes("Write(**/openspec/changes/*/design.md)")) {
-            warn("settings.json em multi-ia nao bloqueia Write() em design.md/specs. Rode ai-kit sync.");
+          const guard = [...(st?.permissions?.deny || []), ...(st?.permissions?.ask || [])];
+          if (!guard.includes("Write(**/openspec/changes/*/design.md)")) {
+            warn("settings.json em multi-ia nao protege Write() em design.md/specs. Rode ai-kit sync.");
           } else {
-            ok("settings.json bloqueia Edit/Write/MultiEdit em artefatos de spec (multi-ia)");
+            ok("settings.json pede aprovacao para Edit/Write/MultiEdit em artefatos de spec (multi-ia)");
           }
         }
       } catch (e) {
@@ -1042,6 +1052,10 @@ function main() {
       console.error("Erro no worker:", err.message);
       process.exit(1);
     });
+    return;
+  }
+  if (process.argv[2] === "start") {
+    require("./lib/close.cjs").runStartCli(process.argv.slice(3));
     return;
   }
   if (process.argv[2] === "close") {

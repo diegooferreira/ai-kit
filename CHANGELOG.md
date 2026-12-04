@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.3.1
+
+Correções de fechamento de change e de precedência do pedido humano.
+
+- **Pedido explícito do usuário prevalece:** nova regra em `engenharia-core.md` (item 0), `papel-planejador.md` e `AGENTS.md`. Rules, skills e gates são o padrão quando a IA decide sozinha; com pedido explícito, a IA avisa o risco, confirma uma vez e executa pelo caminho previsto. Só oferece opção que consegue executar.
+- **Nada de veto que a aprovação não destrava:** o hook `proteger-arquivos` passa de `deny` para `ask` em arquivo `managed-by: ai-kit` e em artefato OpenSpec protegido. No `settings.json`, as regras de papel multi-IA (`git commit`, `git push`, `openspec archive`, `ai-kit close`, edição de proposal/design/specs) e as leituras de `archive/` e `.ai-kit-backup/` também viram `ask`. `deny` fica para segredo (`.env`, chaves), saída de build e `paths:` ausente em `rules/dominio/`.
+- **Branch por change:** novo `ai-kit start <change>` cria ou retoma `feat/<change>`. `openspec-propose` (passo 0) e o Gate de Entrada do `/aplicar-change` o chamam. O `ai-kit close` deixa de recusar trabalho feito na `main`: move-o para `feat/<change>` e segue com commit, merge e push.
+- **`Diff_Hash` ignora Markdown:** sincronizar docs no `concluir-change` depois da homologação não quebra mais o gate 2. O gate ainda aceita o hash antigo (com `.md`) de changes homologadas na v2.3.0.
+- **`ai-kit close --aceitar-diff "<motivo>"`:** quando o usuário autoriza um delta pós-homologação, o CLI regrava o `Diff_Hash` e registra o aceite em `entrega.md` (seção "Aceites humanos"). A IA não precisa editar o arquivo à mão.
+- **Worker é opcional, nunca a fonte das regras:** o fluxo inteiro roda na IA local (VS Code/CLI) guiado por rules/skills e pelo `ai-kit` CLI; o Worker Telegram só repassa decisões do usuário quando ligado. `AGENTS.md`, README, `handoff.md` (template) e skills deixam de tratar o Telegram como canal padrão.
+- **`ai-kit close --homologacao-humana "<o que validou>"`:** fecha a lacuna em que só o botão do Telegram gravava `HOMOLOGADO` quando havia itens `HUMANO-*`. No PC, `concluir-change` confirma com o usuário e o CLI grava `HOMOLOGADO` no handoff e a trilha em `entrega.md`.
+- **`concluir-change`:** novo passo 0 (conferir `git status` e perguntar se houver arquivo que não é da change), docs só em `.md` e opções executáveis quando um gate falha.
+
+### Impacto no projeto consumidor
+
+Rode `ai-kit sync --target .` para receber hooks, settings, rules e skills novos. O hook antigo bloqueia `entrega.md` e `handoff.md` (herdaram `managed-by` do template); a versão sincronizada os libera.
+
 ## 2.3.0
 
 Refactor v2.3: fluxo de change com três paradas humanas, Worker com roteador por handoff, fechamento determinístico e testes do kit.

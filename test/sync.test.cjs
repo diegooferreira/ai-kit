@@ -43,6 +43,25 @@ test("sync real cria o core, o lock e o template de handoff", () => {
   } finally { rmDir(dir); }
 });
 
+test("sync: regra de papel vira ask (aprovável), deny fica só para segredo e ruído", () => {
+  const ler = (dir) => JSON.parse(fs.readFileSync(path.join(dir, ".claude", "settings.json"), "utf8")).permissions;
+  for (const mode of ["multi-ia", "claude"]) {
+    const dir = tmpDir(`perm-${mode}`);
+    try {
+      const r = runCli(["sync", "--target", dir, "--mode", mode, "--stacks", "core-only"]);
+      assert.strictEqual(r.status, 0, r.stderr);
+      const p = ler(dir);
+      for (const papel of ["Bash(git commit *)", "Bash(ai-kit close *)", "Write(**/openspec/changes/*/design.md)", "Read(openspec/changes/archive/**)"]) {
+        assert.ok(!p.deny.includes(papel), `${mode}: ${papel} não pode ser deny`);
+      }
+      assert.ok(p.deny.includes("Read(**/.env)"), `${mode}: segredo continua deny`);
+      assert.ok(p.ask.includes("Read(openspec/changes/archive/**)"));
+      assert.strictEqual(p.ask.includes("Bash(ai-kit close *)"), mode === "multi-ia");
+      assert.strictEqual(p.ask.includes("Bash(git commit *)"), mode === "multi-ia");
+    } finally { rmDir(dir); }
+  }
+});
+
 test("sync é idempotente: segunda rodada não cria nem atualiza", () => {
   const dir = tmpDir("idem");
   try {

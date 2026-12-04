@@ -8,6 +8,9 @@ const { execFileSync } = require("child_process");
 
 const MAX_BUFFER = 256 * 1024 * 1024;
 const DIFF_EXCLUDES = [":(exclude)openspec/changes/**", ":(exclude).tmp/**"];
+// Markdown não roda nem é testado: fica fora do Diff_Hash para que a sincronização de docs
+// (concluir-change) depois da homologação não invalide o hash homologado. Continua no diffStat.
+const HASH_EXCLUDES = [":(exclude,glob)**/*.md"];
 
 const SENSITIVE_PATH_REGEXES = [
   /(^|\/)migrations?\//i,
@@ -48,7 +51,7 @@ function isExcludedPath(file) {
 
 // Diff único (HEAD -> working tree, incluindo arquivos novos) calculado num índice temporário,
 // para não alterar o índice real do usuário.
-function collectDiff(targetRoot) {
+function collectDiff(targetRoot, extraExcludes) {
   const hasHead = safeGit(["rev-parse", "--verify", "-q", "HEAD"], targetRoot) !== null;
   const head = hasHead ? safeGit(["rev-parse", "--short", "HEAD"], targetRoot) : "sem-commit";
   const realIndex = path.resolve(targetRoot, git(["rev-parse", "--git-path", "index"], targetRoot).trim());
@@ -64,23 +67,28 @@ function collectDiff(targetRoot) {
     // .gitignore) faz o git abortar com "paths are ignored".
     const addPathspec = ["--", "."];
     const pathspec = ["--", ".", ...DIFF_EXCLUDES];
+    const hashPathspec = [...pathspec, ...(extraExcludes || [])];
     const diffFlags = ["--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
     const run = (args) => git(["-c", "core.quotepath=false", ...args], targetRoot, env);
 
     if (hasHead) {
       run(["add", "-A", "-N", ...addPathspec]);
+      const diff = run(["diff", "HEAD", ...diffFlags, ...pathspec]);
       return {
         head,
         hasHead,
-        diff: run(["diff", "HEAD", ...diffFlags, ...pathspec]),
+        diff,
+        hashDiff: extraExcludes ? run(["diff", "HEAD", ...diffFlags, ...hashPathspec]) : diff,
         stat: run(["diff", "HEAD", "--stat", "--no-color", ...pathspec]).trim()
       };
     }
     run(["add", "-A", ...addPathspec]);
+    const diff = run(["diff", "--cached", ...diffFlags, ...pathspec]);
     return {
       head,
       hasHead,
-      diff: run(["diff", "--cached", ...diffFlags, ...pathspec]),
+      diff,
+      hashDiff: extraExcludes ? run(["diff", "--cached", ...diffFlags, ...hashPathspec]) : diff,
       stat: run(["diff", "--cached", "--stat", "--no-color", ...pathspec]).trim()
     };
   } finally {
@@ -110,10 +118,13 @@ function collectTelemetry(targetRoot) {
 
   const branch = safeGit(["rev-parse", "--abbrev-ref", "HEAD"], targetRoot) || "unknown";
   const porcelain = git(["-c", "core.quotepath=false", "status", "--porcelain", "-uall"], targetRoot);
-  const { head, diff: fullDiff, stat } = collectDiff(targetRoot);
+  const { head, diff: fullDiff, hashDiff, stat } = collectDiff(targetRoot, HASH_EXCLUDES);
   const dirtyFiles = parseDirtyFiles(porcelain);
 
-  const diffHash = crypto.createHash("sha256").update(`${head}\n${fullDiff}`).digest("hex").slice(0, 12);
+  const hashOf = (d) => crypto.createHash("sha256").update(`${head}\n${d}`).digest("hex").slice(0, 12);
+  const diffHash = hashOf(hashDiff);
+  // Hash da v2.3.0 (com .md): o gate do close ainda o aceita para changes homologadas antes da v2.3.1.
+  const diffHashLegacy = hashOf(fullDiff);
 
   const sensitiveTouched = dirtyFiles.filter((f) => SENSITIVE_PATH_REGEXES.some((re) => re.test(f.replace(/\\/g, "/"))));
 
@@ -176,6 +187,7 @@ function collectTelemetry(targetRoot) {
     branch,
     head,
     diffHash,
+    diffHashLegacy,
     dirtyCount: dirtyFiles.length,
     dirtyFiles,
     diffStat: stat || "sem alteracoes tracked",

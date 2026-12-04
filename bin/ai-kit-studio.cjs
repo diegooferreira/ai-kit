@@ -241,9 +241,9 @@ function computeGuardrails() {
     },
     {
       id: "closed-permissions",
-      title: "Permissões fechadas (Write/MultiEdit + pnpm restrito)",
+      title: "Permissões de papel com aprovação (Write/MultiEdit + pnpm restrito)",
       ok: deny.includes("Write(**/openspec/changes/*/design.md)") && !allow.includes("Bash(pnpm -C *)"),
-      detail: "Bloqueia sobrescrita de specs em multi-ia e fecha wildcards abertos de pnpm."
+      detail: "Em multi-ia, sobrescrita de specs pede aprovação (ask) em vez de ser vetada; fecha wildcards abertos de pnpm."
     },
     {
       id: "autocompact-balanced",

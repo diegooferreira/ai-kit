@@ -76,5 +76,5 @@ Change <nome>: homologação <concluída | aguardando humano | bloqueada>
 - Cenários automatizados: <N> passaram, <M> falharam, <B> bloqueados
 - Sandbox: <removida | preservada em caminho>
 - Pendente com o usuário: <checklist humano | nenhum>
-- Próximo passo: <revisar git diff e rodar concluir-change | validar itens humanos | /aplicar-change <change>>
+- Próximo passo: <revisar git diff e rodar concluir-change | validar itens humanos e confirmar em concluir-change | /aplicar-change <change>>
 ```
