@@ -7,7 +7,9 @@
       "Bash(pnpm test *)",
       "Bash(pnpm lint *)",
       "Bash(pnpm typecheck *)",
-      "Bash(npx tsc *)"
+      "Bash(npx tsc *)",
+      "Bash(npm audit --omit=dev --json)",
+      "Bash(pnpm audit --prod --json)"
     ],
     "deny": [
       "Read(**/node_modules/**)",

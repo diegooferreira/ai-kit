@@ -30,6 +30,12 @@ commands:
   lint: "{{lint}}"
   sanity_build: "{{build}}"
   suites: {}              # ex.: api: "dotnet test src/Api.Tests"
+  coverage: {}            # por suíte; ex.: api: "ai-kit coverage dotnet --suite api" (pasta em roots.api)
+
+coverage:
+  floors: { critical: 100, default: 80 }   # % mínima de linhas
+  critical: ["**/*UseCases/**", "**/*Services/**", "**/*Validators/**"]
+  exclude: []             # globs fora da medição; ex.: ["**/Migrations/**"]
 
 reviewers: []             # ex.: - { skill: revisar-ui, paths: ["web/**"] }
 

@@ -33,6 +33,10 @@ Se `openspec/changes/<change>/roteiro-teste.md` não existir (ou não tiver meta
 - Diretório de trabalho efêmero: `<paths.qa_sandbox>/<change>/` (padrão: `.tmp/homologacao/<change>/`, **fora de `openspec/`**).
 - **Você tem autorização prévia e total** para criar a pasta da sandbox, scripts auxiliares, massas de teste, bancos/contêineres efêmeros e encerrar processos abertos durante a homologação — **não peça confirmação ao usuário para operar dentro dessa sandbox**.
 - Registre todos os PIDs/serviços iniciados na preparação para encerramento limpo.
+- **Permissões:** a autorização acima não altera o `settings.json`: comando fora de `permissions.allow` ainda pede aprovação (para liberar os recorrentes, use `permissions.extra_allow`).
+- **Nunca cite arquivo `.env*` em comando** (nem `--env-file .env.test`): o hook nega. Passe variáveis pelo ambiente ou por arquivo da sandbox com outro nome, sem segredos.
+- **Não leia `test-results/`, `playwright-report/`, `TestResults/` nem `coverage/`** (negados): diagnostique pela saída do terminal (`--reporter=line`).
+- **Cobertura:** só por `commands.coverage`; nunca crie script para medi-la.
 - Execute `## Preparação` e valide saúde do ambiente. Se falhar, preserve a sandbox, pare e relate.
 
 ## 4. Execução por Ondas (cenários `IA-CLI` e `IA-UI`)

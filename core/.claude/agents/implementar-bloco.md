@@ -3,7 +3,7 @@ name: implementar-bloco
 description: Executa exatamente 1 bloco atômico de tasks.md com contexto limpo, respeitando design.md, travas anti-vibe-coding e rules do projeto/stack.
 managed-by: ai-kit
 model: sonnet
-tools: Read, Edit, Write, Grep, Glob, Bash
+tools: Read, Edit, Write, Grep, Glob, Bash, LSP
 tier_ideal: T2_CONSTRUTOR
 esforco_ideal: medium
 fallback_cota: T2_CONSTRUTOR

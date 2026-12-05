@@ -4,6 +4,7 @@
       "Bash(dotnet build *)",
       "Bash(dotnet test *)",
       "Bash(dotnet format *)",
+      "Bash(dotnet list * package --vulnerable --include-transitive)",
       "Bash(msbuild *)",
       "Bash(vstest.console.exe *)"
     ],

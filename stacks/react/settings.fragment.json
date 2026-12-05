@@ -1,7 +1,9 @@
 {
   "permissions": {
     "allow": [
-      "Bash(npx vitest *)"
+      "Bash(npx vitest *)",
+      "Bash(npm audit --omit=dev --json)",
+      "Bash(pnpm audit --prod --json)"
     ]
   }
 }

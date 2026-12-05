@@ -6,6 +6,7 @@ const path = require("path");
 const crypto = require("crypto");
 const yaml = require("./lib/yaml.cjs");
 const { collectTelemetry, lintDiff } = require("./lib/telemetry.cjs");
+const { permissionWarnings, coverageWarnings, planCoverageMigration } = require("./lib/preflight.cjs");
 
 const KIT_ROOT = path.resolve(__dirname, "..");
 const CORE_DIR = path.join(KIT_ROOT, "core");
@@ -65,6 +66,7 @@ Comandos:
   ai-kit start <change>      Cria/retoma a branch feat/<change> antes de editar (no-op se ja estiver em branch/worktree dedicada)
   ai-kit close <change>      Fecha a change: gates, archive, commit, merge --no-ff, push, remove worktree (--target <dir> --type <tipo> --message <resumo> --aceitar-diff <motivo> --homologacao-humana <o que validou>)
   ai-kit lint-diff [opcoes]  Aplica as regras mecanicas as linhas adicionadas do diff (exit 1 se houver block)
+  ai-kit coverage <stack>    Roda os testes e mede a cobertura (dotnet|react; --suite --dir --target). Exit: 0 ok, 1 falhou, 2 nao medida, 3 abaixo do piso
   ai-kit list-stacks         Lista todos os Stack Packs disponiveis com custo estimado em tokens
 
 Opcoes comuns:
@@ -161,6 +163,7 @@ function parseProjectYaml(filePath) {
     guardrails: {},
     permissions: {},
     roots: {},
+    coverage: {},
     raw: {},
     parseError: null
   };
@@ -183,8 +186,9 @@ function parseProjectYaml(filePath) {
   result.paths = stringMap(doc.paths);
   result.limits = stringMap(doc.limits);
   if (isPlainObject(doc.commands)) {
-    const { suites, ...flat } = doc.commands;
+    const { suites, coverage, ...flat } = doc.commands;
     result.commands = stringMap(flat);
+    if (isPlainObject(coverage)) result.commands.coverage = stringMap(coverage);
     if (isPlainObject(suites)) result.commands.suites = stringMap(suites);
   }
   if (isPlainObject(doc.automation)) result.automation = doc.automation;
@@ -192,6 +196,7 @@ function parseProjectYaml(filePath) {
   if (isPlainObject(doc.guardrails)) result.guardrails = doc.guardrails;
   if (isPlainObject(doc.permissions)) result.permissions = doc.permissions;
   if (isPlainObject(doc.roots)) result.roots = doc.roots;
+  if (isPlainObject(doc.coverage)) result.coverage = doc.coverage;
   return result;
 }
 
@@ -240,12 +245,28 @@ function validateProjectContract(doc) {
     for (const key of ["build", "test", "lint", "sanity_build"]) {
       if (cmds[key] !== undefined && cmds[key] !== null && typeof cmds[key] !== "string") bad(`commands.${key}`, cmds[key], "string");
     }
-    if (cmds.suites !== undefined && cmds.suites !== null) {
-      if (!isPlainObject(cmds.suites)) bad("commands.suites", cmds.suites, "mapa nome -> comando");
-      else for (const [name, cmd] of Object.entries(cmds.suites)) {
-        if (typeof cmd !== "string") bad(`commands.suites.${name}`, cmd, "string");
+    for (const key of ["suites", "coverage"]) {
+      const map = cmds[key];
+      if (map === undefined || map === null) continue;
+      if (!isPlainObject(map)) bad(`commands.${key}`, map, "mapa nome -> comando");
+      else for (const [name, cmd] of Object.entries(map)) {
+        if (typeof cmd !== "string") bad(`commands.${key}.${name}`, cmd, "string");
       }
     }
+  }
+
+  const coverage = section("coverage");
+  if (coverage) {
+    const floors = coverage.floors;
+    if (floors !== undefined && floors !== null) {
+      if (!isPlainObject(floors)) bad("coverage.floors", floors, "{ critical, default }");
+      else for (const [name, v] of Object.entries(floors)) {
+        const valid = ["critical", "default"].includes(name) && typeof v === "number" && v >= 0 && v <= 100;
+        if (!valid) bad(`coverage.floors.${name}`, v, "critical | default com numero de 0 a 100");
+      }
+    }
+    stringList(coverage.critical, "coverage.critical");
+    stringList(coverage.exclude, "coverage.exclude");
   }
 
   if (doc.reviewers !== undefined && doc.reviewers !== null) {
@@ -461,7 +482,24 @@ function commandAllowRules(cfg, warnings) {
     rules.push(`Bash(${cmd.trim()})`);
     if (cmd.trim().split(/\s+/).length > 1) rules.push(`Bash(${cmd.trim()} *)`);
   }
+  for (const [name, cmd] of Object.entries(cfg.commands.coverage || {})) {
+    rules.push(...coverageAllowRules(`commands.coverage.${name}`, cmd.trim(), warnings));
+  }
   return rules;
+}
+
+// Script próprio de cobertura: `node <arquivo do repo>` entra só como regra exata, sem argumentos nem curinga.
+const OWN_NODE_SCRIPT = /^node (?![-/])[\w./-]+\.[cm]?js$/;
+
+function coverageAllowRules(key, cmd, warnings) {
+  if (OWN_NODE_SCRIPT.test(cmd) && !cmd.split(/[ /]/).includes("..")) return [`Bash(${cmd})`];
+  const issue = commandRuleIssue(cmd);
+  if (issue) {
+    if (warnings) warnings.push(`${key} fora do allow derivado (${issue}); use permissions.extra_allow se for intencional.`);
+    return [];
+  }
+  if (cmd.split(/\s+/).length === 1) return [`Bash(${cmd})`];
+  return [`Bash(${cmd})`, `Bash(${cmd} *)`];
 }
 
 // settings.base.json + settings.fragment.json das stacks + extra_allow + allow dos commands.
@@ -639,7 +677,11 @@ function pruneOrphans(targetRoot, expectedPaths, opts, stats) {
 function runSync(opts) {
   const targetRoot = path.resolve(opts.target);
   const projectYamlPath = path.join(targetRoot, ".ai", "project.yaml");
-  const cfg = parseProjectYaml(projectYamlPath);
+  let cfg = parseProjectYaml(projectYamlPath);
+  const migration = planCoverageMigration(targetRoot);
+  if (migration) {
+    cfg = { ...cfg, commands: { ...cfg.commands, coverage: { all: `node ${migration.script}` } } };
+  }
 
   let setup;
   try {
@@ -663,6 +705,10 @@ function runSync(opts) {
 
   const backupRoot = path.join(targetRoot, ".ai-kit-backup", timestampSlug());
   const stats = { created: 0, updated: 0, unchanged: 0, skipped: 0, backedUp: 0, pruned: 0 };
+  if (migration) {
+    if (!opts.dryRun) fs.writeFileSync(migration.file, migration.text, "utf8");
+    console.log(`  [MIGRADO]   .ai/project.yaml: commands.coverage.all -> node ${migration.script}`);
+  }
   const plan = buildSyncPlan(mode, stacks, cfg);
   for (const w of plan.warnings) console.log(`  [AVISO]     ${w}`);
 
@@ -960,7 +1006,20 @@ function runDoctor(opts) {
     }
   }
 
-  // 11. Drift: lock do último sync x disco x core
+  // 11. Antes da change: cobertura mensuravel e passos das skills que as permissoes impedem
+  if (cfg.exists && !cfg.parseError) {
+    const coverage = coverageWarnings(targetRoot, cfg);
+    for (const w of coverage) warn(w);
+    if (coverage.length === 0) ok("Cobertura: comando e coletor conferidos");
+    if (mode !== "gemini" && fs.existsSync(path.join(targetRoot, ".claude", "settings.json"))) {
+      let blocked = [];
+      try { blocked = permissionWarnings(targetRoot, cfg); } catch (e) { blocked = [`permissoes nao conferidas: ${e.message}`]; }
+      for (const w of blocked) warn(w);
+      if (blocked.length === 0) ok("Permissoes: passos exigidos pelas skills estao liberados");
+    }
+  }
+
+  // 12. Drift: lock do último sync x disco x core
   if (opts.drift) {
     try {
       const drift = computeDrift(targetRoot, opts, cfg);
@@ -1056,6 +1115,10 @@ function main() {
   }
   if (process.argv[2] === "start") {
     require("./lib/close.cjs").runStartCli(process.argv.slice(3));
+    return;
+  }
+  if (process.argv[2] === "coverage") {
+    require("./lib/coverage.cjs").runCoverageCli(process.argv.slice(3));
     return;
   }
   if (process.argv[2] === "close") {

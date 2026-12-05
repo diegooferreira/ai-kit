@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.4.0
+
+Medir cobertura deixa de bloquear a change.
+
+- **`commands.coverage` (por suíte) e `coverage:` (pisos, grupo crítico, exclusões)** em `.ai/project.yaml`. Padrão: 100% das linhas em UseCases, Services e Validators; 80% no restante.
+- **`ai-kit coverage <dotnet|react>`:** roda os testes, une os relatórios, grava em `.tmp/cobertura/<suite>/` e imprime totais, falhas, percentual por grupo e arquivos alterados abaixo do piso. Exit: `0` ok, `1` teste/build falhou, `2` não medida, `3` alterado abaixo do piso.
+- **Skills e `rodar-testes`:** medem só por `commands.coverage`; proibido criar script ou ler `TestResults/`. `não medida` segue o fluxo.
+- **Permissões:** o `allow` é derivado de `commands.coverage` (`node <script do repo>` só como regra exata). Passam a ser liberados `ai-kit start`, `git ls-files` e as auditorias de dependências somente leitura. Nenhuma regra de `deny` mudou.
+- **Hook `filtrar-saida-testes`:** não reescreve comandos de cobertura.
+- **`ai-kit doctor`:** avisa sobre cobertura sem comando/coletor/permissão e sobre passos de skills impedidos por `deny`/`ask`.
+- **`ai-kit sync`:** projeto com `scripts/testes-cobertura.{cjs,mjs,js}` e sem `commands.coverage` ganha `coverage.all` apontando para ele.
+- **`homologar-change`:** deixa claro o que as permissões e hooks não permitem. `implementar-bloco` passa a ter a ferramenta `LSP`.
+
+### Impacto no projeto consumidor
+
+Rode `ai-kit sync --target .` e depois `ai-kit doctor --target .`. Sem script próprio, adicione `commands.coverage` como o doctor sugerir e declare `roots.<suite>` quando a suíte não estiver na raiz. `.NET` precisa de `coverlet.collector` ou `coverlet.msbuild`; React, de `@vitest/coverage-v8` ou `-istanbul`.
+
 ## 2.3.2
 
 - **`ai-kit close` com `.tmp/` ou `.worktrees/` no `.gitignore`:** o `git add` não aborta mais. As duas pastas continuam fora do commit, mesmo sem estarem no `.gitignore`.

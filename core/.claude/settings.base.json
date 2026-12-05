@@ -8,6 +8,7 @@
     "allow": [
       "Bash(ai-kit telemetry *)",
       "Bash(ai-kit doctor *)",
+      "Bash(ai-kit start *)",
       "Bash(openspec list *)",
       "Bash(openspec show *)",
       "Bash(openspec validate *)",
@@ -15,7 +16,8 @@
       "Bash(openspec instructions *)",
       "Bash(git status *)",
       "Bash(git diff *)",
-      "Bash(git log *)"
+      "Bash(git log *)",
+      "Bash(git ls-files *)"
     ],
     "deny": [
       "Read(.env)",

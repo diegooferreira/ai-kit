@@ -41,5 +41,6 @@ Apresente o resumo detectado em até 6 linhas e faça **uma única pergunta estr
 ## Passo 2 — Execução Cirúrgica
 - **Reconciliação da Etapa 04 (queda no meio do bloco):** o coordenador não lê design nem código. Lance o subagente `implementar-bloco` em **modo reconciliar**, passando a change e o `git diff --stat`; ele lê `tasks.md`, `design.md` e o código, verifica via `grep`/LSP o que existe de fato, roda testes pontuais e acerta `tasks.md` (`[x]` só para o implementado com teste verde; tarefa pela metade volta para `[ ]`). Relate o retorno dele (Concluído / Pendente / Quebrado) e devolva ao `/aplicar-change <change>`.
 - Nos demais casos, carregue **somente** os arquivos listados no `handoff.md` e execute a próxima unidade pendente.
+- **Cobertura:** só por `commands.coverage`. **Proibido** criar script temporário ou ler `TestResults/`/`coverage/`; sem comando, registre `não medida` e siga.
 - Em execução headless (worker), use os valores do `handoff.md` sem perguntar.
 - Ao encerrar, atualize obrigatoriamente `openspec/changes/<change>/handoff.md` conforme `templates/handoff.md`.

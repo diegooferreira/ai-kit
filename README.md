@@ -1,4 +1,4 @@
-# ai-kit v2.3.0 — Biblioteca Central Multi-IA + Studio (+ Worker Telegram opcional)
+# ai-kit v2.4.0 — Biblioteca Central Multi-IA + Studio (+ Worker Telegram opcional)
 
 Repositório centralizado de skills, subagentes, rules modulares (`paths:`), hooks `.cjs` anti-vibe-coding, stack packs e **AI-Kit Studio** (painel web local). Opcionalmente, o **AI-Kit Worker** (Telegram, Claude Code CLI + Antigravity CLI em `git worktree` isolado).
 
@@ -204,6 +204,26 @@ ai-kit doctor --drift --target .
 3. Revise o diff, faça o merge na `main` e religue o Worker com `ai-kit worker start`. Sem reiniciar, o daemon continua usando o roteador antigo.
 
 ---
+
+### 4.3 Cobertura
+
+```yaml
+commands:
+  coverage:
+    api: "ai-kit coverage dotnet --suite api"
+    web: "ai-kit coverage react --suite web"
+roots:
+  api: src/api
+  web: src/web
+coverage:
+  floors: { critical: 100, default: 80 }
+  exclude: []
+```
+
+- O relatório fica em `.tmp/cobertura/<suite>/`. Exit: `0` ok, `1` teste/build falhou, `2` não medida (o fluxo segue), `3` arquivo alterado abaixo do piso.
+- Script próprio: aponte `commands.coverage` para ele. `node <script do repo>`, sem argumentos, é liberado como comando exato.
+- Antes de uma change, `ai-kit doctor` aponta o que falta. Ele reduz bloqueios, mas não garante que não haverá nenhum.
+- Limite conhecido: `concluir-change` atualiza o `handoff.md` já arquivado, e a leitura de `archive/` pede aprovação no Claude (intencional).
 
 ## 5. Fluxo de Change e Paradas Humanas
 

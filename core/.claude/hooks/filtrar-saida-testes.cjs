@@ -61,6 +61,9 @@ function main() {
     const filtro = encontrarFiltroSeguro(comando);
     if (!filtro) return noop();
 
+    // O resumo de cobertura já é compacto; filtrar apagaria percentuais e arquivos abaixo do piso.
+    if (ehComandoDeCobertura(comando)) return noop();
+
     // Só reescreve se o comando já seria permitido; caso contrário deixa o fluxo nativo de permissões.
     if (temMetacaractere(comando)) return noop();
     const restritivas = [...carregarRegras("deny"), ...carregarRegras("ask")];
@@ -90,6 +93,40 @@ function normalizarComando(comando) {
     }
   }
   return atual;
+}
+
+// Valores de commands.coverage em .ai/project.yaml (o hook é copiado sozinho: leitura mínima, sem parser).
+function comandosDeCobertura() {
+  try {
+    const dir = process.env.CLAUDE_PROJECT_DIR || process.cwd();
+    const linhas = fs.readFileSync(path.join(dir, ".ai", "project.yaml"), "utf8").split(/\r?\n/);
+    const valores = [];
+    let emCommands = false;
+    let recuo = -1;
+    for (const linha of linhas) {
+      if (!linha.trim() || linha.trim().startsWith("#")) continue;
+      const atual = linha.length - linha.trimStart().length;
+      if (atual === 0) { emCommands = /^commands:/.test(linha); recuo = -1; continue; }
+      if (!emCommands) continue;
+      const chave = linha.trim().match(/^coverage:\s*(.*)$/);
+      if (chave) {
+        recuo = atual;
+        for (const m of chave[1].matchAll(/:\s*["']([^"']+)["']/g)) valores.push(m[1]);
+        continue;
+      }
+      if (recuo < 0 || atual <= recuo) { recuo = -1; continue; }
+      const m = linha.trim().match(/^[^:]+:\s*(?:"([^"]*)"|'([^']*)'|([^#]+))/);
+      if (m) valores.push((m[1] || m[2] || m[3] || "").trim());
+    }
+    return valores.filter(Boolean);
+  } catch (_) {
+    return [];
+  }
+}
+
+function ehComandoDeCobertura(comando) {
+  const alvo = comando.replace(/^cd\s+\S+\s*&&\s*/, "");
+  return comandosDeCobertura().some((c) => alvo === c || alvo.startsWith(`${c} `));
 }
 
 // Junta as regras de todos os escopos (projeto, local do projeto e usuário).
