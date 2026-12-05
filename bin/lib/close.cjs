@@ -38,6 +38,46 @@ function mainBranchOf(mainRoot) {
   return git(mainRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
 }
 
+// Sem worktree, o checkout principal fica na propria feat/<change> (ai-kit start ou close interrompido):
+// a branch principal precisa ser descoberta, nao lida do HEAD.
+function baseBranchOf(mainRoot, change) {
+  const atual = mainBranchOf(mainRoot);
+  if (atual !== branchDaChange(change)) return atual;
+  const candidatas = [
+    gitOk(mainRoot, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).out.replace(/^origin\//, ""),
+    gitOk(mainRoot, ["config", "init.defaultBranch"]).out,
+    "main",
+    "master"
+  ];
+  const base = candidatas.find((b) => b && gitOk(mainRoot, ["rev-parse", "--verify", "-q", `refs/heads/${b}`]).ok);
+  if (!base) fail(`Nao foi possivel descobrir a branch principal. Integre ${atual} manualmente.`);
+  return base;
+}
+
+// Pasta da change ja movida pelo openspec archive (com ou sem prefixo de data).
+function archivedDirOf(workDir, change) {
+  const root = path.join(workDir, "openspec", "changes", "archive");
+  let nomes = [];
+  try { nomes = fs.readdirSync(root); } catch (_) { return null; }
+  const nome = nomes.filter((n) => n === change || n.replace(/^\d{4}-\d{2}-\d{2}-/, "") === change).sort().pop();
+  return nome ? path.join(root, nome) : null;
+}
+
+// .tmp e .worktrees nunca entram no commit nem contam como sujeira, mesmo fora do .gitignore.
+function pendencias(cwd) {
+  return git(cwd, ["status", "--porcelain", "--", ".", ":(exclude).tmp", ":(exclude).worktrees"]);
+}
+
+// Executa um passo posterior ao archive; na falha, informa onde parou e como retomar.
+function passo(nome, retomada, fn) {
+  try {
+    return fn();
+  } catch (e) {
+    if (!(e instanceof CloseError)) throw e;
+    throw new CloseError(`${e.message}\nParou no passo "${nome}", com a change ja arquivada. ${retomada}`);
+  }
+}
+
 function samePath(a, b) {
   const n = (p) => path.resolve(p).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   return n(a) === n(b);
@@ -145,7 +185,9 @@ function runGates(ctx) {
     fail(`Gate 4: handoff status '${status || "?"}', esperado HOMOLOGADO.`);
   }
 
-  if (ctx.hasOpenspec) {
+  if (ctx.arquivada) {
+    console.warn("AVISO: change ja arquivada; gate 5 (validate) pulado.");
+  } else if (ctx.hasOpenspec) {
     if (!runShell(`openspec validate ${change} --strict`, workDir)) fail("Gate 5: openspec validate --strict falhou.");
   } else {
     console.warn("AVISO: CLI openspec nao encontrado; gate 5 (validate) pulado.");
@@ -206,21 +248,40 @@ function runClose(change, opts, deps) {
 
   const workDir = path.resolve(opts.target || ".");
   if (!fs.existsSync(workDir)) fail(`Diretorio alvo inexistente: ${workDir}`);
-  const changeDir = path.join(workDir, "openspec", "changes", change);
-  if (!fs.existsSync(changeDir)) fail(`Change nao encontrada: ${changeDir}`);
+  const activeDir = path.join(workDir, "openspec", "changes", change);
+  const arquivada = !fs.existsSync(activeDir);
+  const changeDir = arquivada ? archivedDirOf(workDir, change) : activeDir;
+  if (!changeDir) fail(`Change nao encontrada: ${activeDir}`);
 
   const cfg = deps.parseProjectYaml(path.join(workDir, ".ai", "project.yaml"));
   const hasOpenspec = opts.hasOpenspec !== undefined ? opts.hasOpenspec : hasCommand("openspec");
 
   const mainRoot = mainCheckout(workDir);
   const inWorktree = !samePath(mainRoot, workDir);
-  const mainBranch = mainBranchOf(mainRoot);
+  const mainBranch = baseBranchOf(mainRoot, change);
   let branch = git(workDir, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const naMain = !inWorktree && branch === mainBranch;
+
+  // Retomada: change arquivada por um close interrompido, antes ou depois do commit.
+  let commitFeito = false;
+  if (arquivada) {
+    const rel = path.relative(workDir, changeDir).replace(/\\/g, "/");
+    if (git(workDir, ["ls-tree", "-r", "--name-only", "HEAD", "--", rel])) {
+      if (branch === mainBranch) fail(`Change ${change} ja esta arquivada e commitada em ${mainBranch}; nada a retomar.`);
+      // So o commit gerado pelo proprio close dispensa os gates; qualquer coisa depois dele nao foi homologada.
+      if (!git(workDir, ["log", "-1", "--format=%s"]).includes(`: [${change}] `) || pendencias(workDir)) {
+        fail(`Change ${change} ja commitada, mas ha alteracoes ou commits posteriores em ${branch}. Revise e integre manualmente na ${mainBranch}.`);
+      }
+      commitFeito = true;
+    }
+    console.log(`Retomando change ja arquivada (${rel}).`);
+  }
   if (naMain && !git(workDir, ["status", "--porcelain"])) fail(`Ja esta na branch principal (${mainBranch}) sem alteracoes; nada a integrar.`);
 
-  const tel = runGates({ change, workDir, changeDir, cfg, hasOpenspec, aceitarDiff: opts.aceitarDiff || null, homologacaoHumana: opts.homologacaoHumana || null });
-  console.log(`Gates OK (Diff_Hash ${tel.diffHash}).`);
+  if (!commitFeito) {
+    const tel = runGates({ change, workDir, changeDir, arquivada, cfg, hasOpenspec, aceitarDiff: opts.aceitarDiff || null, homologacaoHumana: opts.homologacaoHumana || null });
+    console.log(`Gates OK (Diff_Hash ${tel.diffHash}).`);
+  }
 
   // Trabalho feito direto na main do checkout principal: leva para feat/<change> e segue o fluxo normal.
   if (naMain) {
@@ -229,26 +290,38 @@ function runClose(change, opts, deps) {
   }
 
   const summary = opts.message || proposalTitle(changeDir) || change;
-  if (hasOpenspec) {
-    if (!runShell(`openspec archive ${change} --yes`, workDir)) fail("openspec archive falhou.");
-  } else {
-    console.warn("AVISO: CLI openspec nao encontrado; archive pulado.");
+  if (!arquivada) {
+    if (hasOpenspec) {
+      if (!runShell(`openspec archive ${change} --yes`, workDir)) fail("openspec archive falhou.");
+    } else {
+      console.warn("AVISO: CLI openspec nao encontrado; archive pulado.");
+    }
   }
 
-  const commitMsg = `${type || "feat"}: [${change}] ${summary}`;
-  git(workDir, ["add", "-A", "--", ".", ":(exclude).tmp", ":(exclude).worktrees"]);
-  if (git(workDir, ["status", "--porcelain"])) git(workDir, ["commit", "-m", commitMsg]);
-  const commitHash = git(workDir, ["rev-parse", "--short", "HEAD"]);
+  const retomar = `Corrija a causa e rode 'ai-kit close ${change}' de novo`
+    + `${opts.type ? ` --type ${opts.type}` : ""} na branch ${branch}.`;
+  const commitHash = passo("commit", retomar, () => {
+    if (!commitFeito) {
+      git(workDir, ["add", "-A"]);
+      git(workDir, ["reset", "-q", "--", ".tmp", ".worktrees"]);
+      if (!gitOk(workDir, ["diff", "--cached", "--quiet"]).ok) {
+        git(workDir, ["commit", "-m", `${type || "feat"}: [${change}] ${summary}`]);
+      }
+    }
+    return git(workDir, ["rev-parse", "--short", "HEAD"]);
+  });
 
-  if (git(mainRoot, ["status", "--porcelain"])) fail(`Checkout principal (${mainRoot}) sujo; limpe/commite e rode 'ai-kit close ${change}' de novo (commit da change ja feito: ${commitHash}).`);
-
+  passo("merge", `Commit da change: ${commitHash}. ${retomar}`, () => {
+    if (pendencias(mainRoot)) fail(`Checkout principal (${mainRoot}) sujo; limpe ou commite.`);
+    if (branch !== mainBranch) git(mainRoot, ["checkout", mainBranch]);
+  });
   if (branch !== mainBranch) {
-    git(mainRoot, ["checkout", mainBranch]);
     const m = gitOk(mainRoot, ["merge", "--no-ff", branch, "-m", `merge: [${change}] integra branch na ${mainBranch}`]);
     if (!m.ok) {
-      gitOk(mainRoot, ["merge", "--abort"]);
       const conflicts = gitOk(mainRoot, ["diff", "--name-only", "--diff-filter=U"]).out;
-      fail(`Merge com conflito, abortado.${conflicts ? `\nArquivos: ${conflicts}` : ""}\n${m.err}`);
+      gitOk(mainRoot, ["merge", "--abort"]);
+      fail(`Merge com conflito, abortado.${conflicts ? `\nArquivos: ${conflicts}` : ""}\n${m.err || m.out}\n`
+        + `Parou no passo "merge" (commit da change: ${commitHash}). Em ${mainRoot}, na ${mainBranch}, rode 'git merge --no-ff ${branch}', resolva os conflitos e commite.`);
     }
   }
   const mergeHash = git(mainRoot, ["rev-parse", "--short", "HEAD"]);

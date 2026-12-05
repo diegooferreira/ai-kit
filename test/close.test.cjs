@@ -117,3 +117,74 @@ test("close: main sem alterações continua recusando (nada a integrar)", () => 
     assert.throws(() => fechar(dir), /nada a integrar/);
   } finally { rmDir(dir); }
 });
+
+// Simula o que o openspec archive faz com a pasta da change.
+function arquivar(dir, changeDir) {
+  const destino = path.join(dir, "openspec", "changes", "archive", CHANGE);
+  fs.mkdirSync(path.dirname(destino), { recursive: true });
+  fs.renameSync(changeDir, destino);
+}
+
+function hook(dir, nome) {
+  const file = path.join(dir, ".git", "hooks", nome);
+  write(file, "#!/bin/sh\nexit 1\n");
+  fs.chmodSync(file, 0o755);
+  return file;
+}
+
+test("close: .tmp/ no .gitignore com arquivo dentro não derruba o add", () => {
+  repoHomologado((dir) => {
+    write(path.join(dir, ".git", "info", "exclude"), ".tmp/\n");
+    write(path.join(dir, ".tmp", "log.txt"), "x\n");
+    fechar(dir);
+    assert.doesNotMatch(git(dir, "ls-files"), /\.tmp/);
+  });
+});
+
+test("close: .tmp/ e .worktrees/ fora do .gitignore ficam fora do commit", () => {
+  repoHomologado((dir, changeDir) => {
+    write(path.join(dir, ".tmp", "log.txt"), "x\n");
+    write(path.join(dir, ".worktrees", "w.txt"), "x\n");
+    const entrega = path.join(changeDir, "entrega.md");
+    const hash = collectTelemetry(dir).diffHash;
+    fs.writeFileSync(entrega, fs.readFileSync(entrega, "utf8").replace(/Diff_Hash: \w+/, `Diff_Hash: ${hash}`));
+    fechar(dir);
+    assert.doesNotMatch(git(dir, "ls-files"), /\.tmp|\.worktrees/);
+  });
+});
+
+test("close: após ai-kit start (sem worktree) integra na main", () => {
+  repoHomologado((dir) => {
+    runStart(CHANGE, { target: dir });
+    assert.strictEqual(fechar(dir).branchDel, "apagada");
+    assert.strictEqual(branchAtual(dir), "main");
+  });
+});
+
+for (const nome of ["pre-commit", "pre-merge-commit"]) {
+  test(`close: falha em ${nome} após o archive informa o passo; segunda execução retoma`, () => {
+    repoHomologado((dir, changeDir) => {
+      arquivar(dir, changeDir);
+      const file = hook(dir, nome);
+      const passo = nome === "pre-commit" ? "commit" : "merge";
+      assert.throws(() => fechar(dir), (e) => e instanceof CloseError && e.message.includes(passo));
+      fs.rmSync(file);
+      if (nome === "pre-merge-commit") {
+        // o merge foi abortado já na main; a retomada parte da branch da change
+        git(dir, "switch", `feat/${CHANGE}`);
+      }
+      assert.strictEqual(fechar(dir).branchDel, "apagada");
+      assert.strictEqual(branchAtual(dir), "main");
+      assert.strictEqual(git(dir, "status", "--porcelain"), "");
+      assert.ok(git(dir, "ls-files").includes(`openspec/changes/archive/${CHANGE}/entrega.md`));
+    });
+  });
+}
+
+test("close: retomada ainda barra código alterado após a homologação", () => {
+  repoHomologado((dir, changeDir) => {
+    arquivar(dir, changeDir);
+    write(path.join(dir, "src", "a.js"), "const a = 2;\n");
+    assert.throws(() => fechar(dir), /Gate 2/);
+  });
+});
