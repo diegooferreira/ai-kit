@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.2
+
+- **`ai-kit close` com `.tmp/` ou `.worktrees/` no `.gitignore`:** o `git add` não aborta mais. As duas pastas continuam fora do commit, mesmo sem estarem no `.gitignore`.
+- **Close retomável:** se a change já está em `openspec/changes/archive/`, rodar `ai-kit close <change>` de novo continua do commit ou do merge. Falhas depois do archive informam o passo e como retomar.
+- **Close após `ai-kit start` sem worktree:** a branch principal deixa de ser confundida com a `feat/<change>` atual, e a change é integrada.
+
 ## 2.3.1
 
 Correções de fechamento de change e de precedência do pedido humano.
